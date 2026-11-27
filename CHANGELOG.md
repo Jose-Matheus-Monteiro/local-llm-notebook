@@ -4,6 +4,13 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.8.0 — 2026-11-27
+
+### Adicionado
+
+- A Biblioteca mostra as pastas cadastradas do caderno ativo e a última sincronização em um painel acima dos documentos.
+- O painel de pastas permite navegar pela lista completa e cancelar o cadastro de uma pasta, mantendo os documentos já indexados.
+
 ## 0.7.0 — 2026-11-27
 
 ### Adicionado

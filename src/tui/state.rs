@@ -9,7 +9,7 @@ use super::sidebar::NotebookSidebar;
 use crate::model::{DEFAULT_LIMIT, ImportSource, IndexedDocument, SearchResult, SearchResults};
 use crate::platform::appearance::{ColorTheme, Language};
 use crate::platform::files::input_path;
-use crate::store::{Catalog, Notebook, NotebookRecord, SearchFilter, SearchScope};
+use crate::store::{Catalog, FolderSource, Notebook, NotebookRecord, SearchFilter, SearchScope};
 use crate::terminal::one_line;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -25,6 +25,7 @@ pub(super) enum View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LibraryFocus {
     Notebooks,
+    Folders,
     Documents,
     Agents,
 }
@@ -45,6 +46,7 @@ pub(super) enum Prompt {
     Search,
     Import,
     Remove(String),
+    UnregisterFolder(String),
 }
 
 pub(super) struct App {
@@ -53,6 +55,8 @@ pub(super) struct App {
     pub(super) notebooks: Option<CatalogScreen>,
     pub(super) sidebar: Option<NotebookSidebar>,
     pub(super) documents: Vec<IndexedDocument>,
+    pub(super) folders: Vec<FolderSource>,
+    pub(super) selected_folder: usize,
     pub(super) results: Vec<SearchResult>,
     pub(super) agent_panel: AgentPanel,
     pub(super) library_focus: LibraryFocus,
@@ -91,6 +95,11 @@ impl App {
             .map(Notebook::list)
             .transpose()?
             .unwrap_or_default();
+        let folders = active
+            .as_ref()
+            .map(Notebook::folders)
+            .transpose()?
+            .unwrap_or_default();
         let notebooks = if active.is_none() {
             catalog
                 .as_ref()
@@ -102,6 +111,8 @@ impl App {
         let sidebar = catalog.as_ref().map(|_| NotebookSidebar::default());
         let mut app = Self {
             documents,
+            folders,
+            selected_folder: 0,
             active,
             catalog,
             notebooks,
@@ -151,6 +162,8 @@ impl App {
         self.database = None;
         self.import = None;
         self.documents.clear();
+        self.folders.clear();
+        self.selected_folder = 0;
         self.results.clear();
         self.query.clear();
         self.view = View::Library;
@@ -214,8 +227,10 @@ impl App {
 
     fn activate_notebook(&mut self, record: NotebookRecord) -> Result<()> {
         let documents = record.notebook.list()?;
+        let folders = record.notebook.folders()?;
         self.clear_notebook_view();
         self.documents = documents;
+        self.folders = folders;
         self.active = Some(record.notebook);
         self.unfocus_sidebar();
         self.refresh_sidebar();
@@ -277,7 +292,10 @@ impl App {
     }
 
     fn append(&mut self, characters: impl Iterator<Item = char>) {
-        if matches!(self.prompt, Some(Prompt::Remove(_))) {
+        if matches!(
+            self.prompt,
+            Some(Prompt::Remove(_) | Prompt::UnregisterFolder(_))
+        ) {
             return;
         }
         // Sanitize only the display. A path may legitimately contain Unicode
@@ -298,6 +316,7 @@ impl App {
         let value = value.trim();
         match prompt {
             Prompt::Remove(path) => self.remove_document(&path),
+            Prompt::UnregisterFolder(path) => self.unregister_folder(&path),
             _ if value.is_empty() => (),
             Prompt::Search => match self.search(value) {
                 Ok(results) => {
@@ -504,12 +523,42 @@ impl App {
         }
     }
 
+    fn refresh_folders(&mut self) -> Result<()> {
+        let Some(active) = &self.active else {
+            return Ok(());
+        };
+        self.folders = active.folders()?;
+        self.selected_folder = self
+            .selected_folder
+            .min(self.folders.len().saturating_sub(1));
+        if self.folders.is_empty() && self.library_focus == LibraryFocus::Folders {
+            self.focus_library(LibraryFocus::Documents);
+        }
+        Ok(())
+    }
+
+    fn unregister_folder(&mut self, path: &str) {
+        let Some(active) = &self.active else { return };
+        match active.unregister_folder(path) {
+            Ok(()) => match self.refresh_folders() {
+                Ok(()) => self.notice(
+                    self.language
+                        .text("Cadastro da pasta removido.", "Folder unregistered."),
+                    false,
+                ),
+                Err(error) => self.notice(error.to_string(), true),
+            },
+            Err(error) => self.notice(error.to_string(), true),
+        }
+    }
+
     fn refresh_index(&mut self) -> Result<()> {
         self.storage_revision = self.storage_revision.wrapping_add(1);
         let Some(active) = &self.active else {
             return Ok(());
         };
         self.documents = active.list()?;
+        self.refresh_folders()?;
         if !self.query.is_empty() {
             self.results = self.search(&self.query)?.results;
         }
@@ -540,12 +589,17 @@ impl App {
     }
 
     fn tab(&mut self, backwards: bool) {
-        use LibraryFocus::{Agents, Documents, Notebooks};
+        use LibraryFocus::{Agents, Documents, Folders, Notebooks};
 
+        let folders_or_documents = if self.folders.is_empty() {
+            Documents
+        } else {
+            Folders
+        };
         let first = if self.sidebar.is_some() {
             Notebooks
         } else {
-            Documents
+            folders_or_documents
         };
         let first_action = if self.catalog_enabled() {
             MenuAction::Notebooks
@@ -577,8 +631,10 @@ impl App {
                 return self.open_menu_action(first_action);
             }
             (View::Search, _, true) | (View::Library, Documents, false) => Agents,
-            (View::Library, Notebooks, false) | (View::Library, Agents, true) => Documents,
-            (View::Library, Documents, true) if first == Notebooks => Notebooks,
+            (View::Library, Notebooks, false) => folders_or_documents,
+            (View::Library, Folders, false) | (View::Library, Agents, true) => Documents,
+            (View::Library, Documents, true) if folders_or_documents == Folders => Folders,
+            (View::Library, Documents | Folders, true) if first == Notebooks => Notebooks,
             (View::Library, Agents, false) => {
                 self.focus_search();
                 return;
@@ -610,6 +666,9 @@ impl App {
                 self.database_open = false;
                 if action == MenuAction::Library {
                     self.focus_library(LibraryFocus::Documents);
+                    if let Err(error) = self.refresh_folders() {
+                        self.notice(error.to_string(), true);
+                    }
                 } else {
                     self.focus_search();
                 }
@@ -741,6 +800,17 @@ impl App {
         }
         match self.library_focus {
             LibraryFocus::Notebooks => self.notebook_key(code),
+            LibraryFocus::Folders => {
+                let last = self.folders.len().saturating_sub(1);
+                self.selected_folder = match code {
+                    KeyCode::Up | KeyCode::Char('k') => self.selected_folder.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => (self.selected_folder + 1).min(last),
+                    KeyCode::Home => 0,
+                    KeyCode::End => last,
+                    _ => return false,
+                };
+                true
+            }
             LibraryFocus::Agents => self.agent_panel.navigate(code),
             LibraryFocus::Documents => false,
         }
@@ -967,16 +1037,24 @@ impl App {
                 }
             }
             KeyCode::Char('d') | KeyCode::Delete
-                if self.view == View::Library && self.library_focus == LibraryFocus::Documents =>
+                if self.view == View::Library
+                    && matches!(
+                        self.library_focus,
+                        LibraryFocus::Documents | LibraryFocus::Folders
+                    ) =>
             {
                 if self.import.as_ref().is_some_and(ImportScreen::is_running) {
                     self.notice(
                         self.language.text(
-                            "Aguarde a importação em andamento para desindexar.",
+                            "Aguarde a importação em andamento para remover itens.",
                             "Wait for the import to finish before removing entries.",
                         ),
                         true,
                     );
+                } else if self.library_focus == LibraryFocus::Folders {
+                    if let Some(folder) = self.folders.get(self.selected_folder) {
+                        self.prompt = Some(Prompt::UnregisterFolder(folder.path.clone()));
+                    }
                 } else if let Some(document) = self.documents.get(self.selected) {
                     self.prompt = Some(Prompt::Remove(document.path.clone()));
                 }

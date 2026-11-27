@@ -47,7 +47,7 @@ local-llm-notebook folder list
 local-llm-notebook search "prazo de reembolso" --format pdf --after 2026-01-01 --cite
 ```
 
-Importar uma pasta também a cadastra. Pressione **`y`** no painel para sincronizar as pastas do caderno ativo. O relatório separa arquivos atualizados, inalterados, removidos e falhas. **Banco de dados** mostra o horário da última sincronização. Use `--force` para reprocessar a pasta toda. `folder remove ./documentos` cancela o cadastro e mantém os trechos existentes.
+Importar uma pasta também a cadastra. Pressione **`y`** no painel para sincronizar as pastas do caderno ativo. O relatório separa arquivos atualizados, inalterados, removidos e falhas. A **Biblioteca** mostra as pastas cadastradas acima dos documentos, com a última sincronização. Em **Documentos**, pressione **Shift+Tab** para focar o painel de pastas. Use **↑/↓** para navegar pela lista, que rola junto com a seleção. **Home** e **End** vão à primeira e à última pasta. Pressione **d** e confirme com **Enter** para cancelar o cadastro da pasta selecionada. A pasta sai da sincronização e os arquivos originais e trechos indexados ficam preservados. Use `--force` para reprocessar a pasta toda. `folder remove ./documentos` cancela o cadastro e mantém os trechos existentes.
 
 Na busca do painel, use `prazo de reembolso format:pdf after:2026-01-01 notebook:principal`. **`x`** copia a citação em terminais compatíveis com OSC 52 ou quando `wl-copy`, `xclip` ou `xsel` estiver disponível no Linux. `--cite` imprime as referências na CLI. `after` é inclusivo e `before` é exclusivo em UTC. A data corresponde à modificação do arquivo ou à importação da URL. Reimporte entradas antigas para preencher essa informação.
 
@@ -151,7 +151,7 @@ local-llm-notebook folder list
 local-llm-notebook search "refund deadline" --format pdf --after 2026-01-01 --cite
 ```
 
-Importing a folder also registers it. Press **`y`** in the dashboard to sync the active notebook's registered folders. The report distinguishes updated, unchanged, removed and failed files. **Database** shows the last sync time. Use `--force` to process the whole folder again. `folder remove ./documents` unregisters it and preserves existing excerpts.
+Importing a folder also registers it. Press **`y`** in the dashboard to sync the active notebook's registered folders. The report distinguishes updated, unchanged, removed and failed files. **Library** shows registered folders and their last sync above the document list. From **Documents**, press **Shift+Tab** to focus the folders panel. Use **↑/↓** to browse. The list scrolls with the selection. **Home** and **End** jump to the first and last folder. Press **d** and confirm with **Enter** to unregister the selected folder. The folder is removed from sync and the original files and indexed excerpts are preserved. Use `--force` to process the whole folder again. `folder remove ./documents` unregisters it and preserves existing excerpts.
 
 In the dashboard, search for `refund deadline format:pdf after:2026-01-01 notebook:principal`. **`x`** copies the citation when the terminal supports OSC 52 or when `wl-copy`, `xclip` or `xsel` is available on Linux. `--cite` prints citations in the CLI. `after` is inclusive and `before` is exclusive in UTC. Dates refer to file modification or URL import. Reimport older entries to populate this information.
 

@@ -1,4 +1,4 @@
-use super::panels::draw_body;
+use super::panels::{draw_body, draw_registered_folders};
 use super::resources::Resources;
 use super::settings;
 use super::sidebar::draw_sidebar;
@@ -127,37 +127,50 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
         let label = match prompt {
             Prompt::Search => theme.tr(" Buscar › ", " Search › "),
             Prompt::Import => theme.tr(" Arquivo ou pasta / URL › ", " File, folder or URL › "),
-            Prompt::Remove(path) => {
+            Prompt::Remove(path) | Prompt::UnregisterFolder(path) => {
+                let (question, effect, keys) = if matches!(prompt, Prompt::UnregisterFolder(_)) {
+                    (
+                        localized!(
+                            theme.language,
+                            "  Remover cadastro de {}?",
+                            "  Unregister {}?",
+                            one_line(path)
+                        ),
+                        theme.tr(
+                            "  O índice e os arquivos ficam. A pasta sai da sincronização.",
+                            "  The index and files stay. The folder is removed from sync.",
+                        ),
+                        theme.tr(
+                            "Enter remover cadastro   Esc cancelar",
+                            "Enter unregister   Esc cancel",
+                        ),
+                    )
+                } else {
+                    (
+                        localized!(
+                            theme.language,
+                            "  Desindexar {}?",
+                            "  Remove {} from the index?",
+                            file_label(path)
+                        ),
+                        theme.tr(
+                            "  O arquivo original será preservado.",
+                            "  The original file will be preserved.",
+                        ),
+                        theme.tr(
+                            "Enter desindexar   Esc cancelar",
+                            "Enter remove from index   Esc cancel",
+                        ),
+                    )
+                };
                 frame.render_widget(
                     Paragraph::new(vec![
-                        Line::styled(
-                            localized!(
-                                theme.language,
-                                "  Desindexar {}?",
-                                "  Remove {} from the index?",
-                                file_label(path)
-                            ),
-                            theme.bold(theme.warning),
-                        ),
-                        Line::styled(
-                            theme.tr(
-                                "  O arquivo original será preservado.",
-                                "  The original file will be preserved.",
-                            ),
-                            inactive,
-                        ),
+                        Line::styled(question, theme.bold(theme.warning)),
+                        Line::styled(effect, inactive),
                     ]),
                     status,
                 );
-                draw_shortcuts(
-                    frame,
-                    shortcuts,
-                    theme.tr(
-                        "Enter desindexar   Esc cancelar",
-                        "Enter remove from index   Esc cancel",
-                    ),
-                    inactive,
-                );
+                draw_shortcuts(frame, shortcuts, keys, inactive);
                 return;
             }
         };
@@ -271,6 +284,14 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
                 "Tab busca   ↑↓ sessões   PgUp/PgDn rolar   Esc documentos",
                 "Tab search   ↑↓ sessions   PgUp/PgDn scroll   Esc documents",
             ),
+            (View::Library, LibraryFocus::Folders) => theme.tr(
+                "Tab documentos   ↑↓ pastas   d remover cadastro   y sincronizar",
+                "Tab documents   ↑↓ folders   d unregister   y sync folders",
+            ),
+            (View::Library, LibraryFocus::Documents) if !app.folders.is_empty() => theme.tr(
+                "Shift+Tab pastas   Tab agentes   / buscar   i importar   y sincronizar   d desindexar   q sair",
+                "Shift+Tab folders   Tab agents   / search   i import   y sync   d remove from index   q quit",
+            ),
             (View::Library, LibraryFocus::Documents) => theme.tr(
                 "Tab agentes   / buscar   i importar   y sincronizar   d desindexar   q sair",
                 "Tab agents   / search   i import   y sync folders   d remove from index   q quit",
@@ -338,7 +359,8 @@ fn draw_dashboard(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
     let mut horizontal_width = 88;
     if app.view == View::Library {
         let focused = app.library_focus == LibraryFocus::Agents;
-        let content = if focused && area.height < 8 {
+        let folders_focused = app.library_focus == LibraryFocus::Folders;
+        let content = if (focused && area.height < 8) || (folders_focused && area.height < 12) {
             area
         } else {
             draw_notebook_controls(frame, area, app, theme)
@@ -358,6 +380,8 @@ fn draw_dashboard(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
                     .saturating_sub(content.height / 3)
                     .clamp(3, 15)
                     .min(content.height.saturating_sub(reserved))
+            } else if folders_focused && content.height < 9 {
+                content.height.saturating_sub(5).min(3)
             } else {
                 (content.height / 3)
                     .clamp(3, 8)
@@ -366,7 +390,7 @@ fn draw_dashboard(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {
             Layout::vertical([Constraint::Min(0), Constraint::Length(agent_height)]).areas(content)
         };
         app.agent_panel.draw(frame, agents, theme, focused);
-        body = documents;
+        body = draw_registered_folders(frame, documents, app, theme);
     }
     if body.is_empty() {
         return;

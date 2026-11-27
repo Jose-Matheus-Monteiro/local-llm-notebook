@@ -3,11 +3,70 @@ use super::theme::Theme;
 use crate::terminal::{file_label, one_line, readable};
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph, Wrap},
 };
+
+pub(super) fn draw_registered_folders(
+    frame: &mut Frame,
+    area: Rect,
+    app: &App,
+    theme: &Theme,
+) -> Rect {
+    let focused = app.library_focus == LibraryFocus::Folders;
+    if area.height < if focused { 3 } else { 6 } {
+        return area;
+    }
+    let available = area.height.saturating_sub(if focused { 2 } else { 5 });
+    let limit = usize::from((area.height / 3).clamp(2, 6).min(available));
+    let height = app.folders.len().max(1).min(limit) as u16 + 2;
+    let [panel, documents] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(area);
+    let marker = if focused { "* " } else { "" };
+    let title = localized!(
+        theme.language,
+        " {marker}Pastas cadastradas · {} ",
+        " {marker}Registered folders · {} ",
+        app.folders.len()
+    );
+    let color = if focused { theme.purple } else { theme.mint };
+    let block = theme.panel(Span::styled(title, theme.bold(color)));
+    let muted = Style::default().fg(theme.muted);
+    if app.folders.is_empty() {
+        let empty = theme.tr("Nenhuma pasta cadastrada.", "No registered folders.");
+        frame.render_widget(
+            Paragraph::new(Line::styled(empty, muted)).block(block),
+            panel,
+        );
+        return documents;
+    }
+    let rows = app.folders.iter().map(|folder| {
+        let date = folder
+            .last_sync
+            .as_deref()
+            .unwrap_or(theme.tr("Sem sincronização", "Not synced"));
+        ListItem::new(Line::from(vec![
+            Span::styled(format!("{date} · "), muted),
+            Span::raw(one_line(&folder.path)),
+        ]))
+    });
+    let mut state = ListState::default().with_selected(Some(app.selected_folder));
+    let list = List::new(rows)
+        .block(block)
+        .highlight_symbol(if focused { "▸ " } else { "  " })
+        .highlight_style(if focused {
+            theme
+                .bold(theme.mint)
+                .bg(theme.panel)
+                .add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+        });
+    frame.render_stateful_widget(list, panel, &mut state);
+    documents
+}
 
 pub(super) fn draw_body(
     frame: &mut Frame,

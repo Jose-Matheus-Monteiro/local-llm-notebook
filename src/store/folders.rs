@@ -107,12 +107,16 @@ impl Notebook {
 
     pub fn remove_folder(&self, path: &Path) -> Result<()> {
         let path = crate::platform::files::resolve_source(path)?;
+        self.unregister_folder(path.to_str().context("Caminho inválido")?)
+    }
+
+    pub(crate) fn unregister_folder(&self, registered_path: &str) -> Result<()> {
         let mut connection = self.writer()?;
         let transaction = begin_index_write(&mut connection)?;
         transaction.execute(FOLDERS, [])?;
         transaction.execute(
             "DELETE FROM folder_sources WHERE path = ?",
-            [path.to_str().context("Caminho inválido")?],
+            [registered_path],
         )?;
         transaction.commit()?;
         Ok(())
