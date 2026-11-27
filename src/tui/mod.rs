@@ -8,8 +8,8 @@ use anyhow::Result;
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use crossterm::execute;
 use ratatui::DefaultTerminal;
-use state::App;
-use std::time::Duration;
+use state::{App, View};
+use std::time::{Duration, Instant};
 use theme::Theme;
 use view::draw;
 
@@ -29,10 +29,25 @@ pub fn run(notebook: Notebook) -> Result<()> {
 
 fn run_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     let theme = Theme::create();
+    let mut next_agent_refresh = Instant::now();
     loop {
         app.check_import()?;
+        let viewing_agents = app.view == View::Agents;
+        if viewing_agents && Instant::now() >= next_agent_refresh {
+            app.refresh_agents();
+            next_agent_refresh = Instant::now() + Duration::from_secs(1);
+        }
         terminal.draw(|frame| draw(frame, app, &theme))?;
-        if app.is_importing() && !event::poll(Duration::from_millis(120))? {
+        let wait = if app.is_importing() {
+            Some(Duration::from_millis(120))
+        } else if viewing_agents {
+            Some(next_agent_refresh.saturating_duration_since(Instant::now()))
+        } else {
+            None
+        };
+        if let Some(wait) = wait
+            && !event::poll(wait)?
+        {
             continue;
         }
         match event::read()? {

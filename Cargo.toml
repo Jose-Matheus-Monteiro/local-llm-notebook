@@ -2,6 +2,7 @@
 name = "local-notebook"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
 description = "Caderno local de documentos com busca SQLite e MCP via stdio"
 license = "MIT"
 readme = "README.md"

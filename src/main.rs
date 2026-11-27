@@ -1,3 +1,4 @@
+mod agents;
 mod cli;
 mod ingest;
 mod mcp;

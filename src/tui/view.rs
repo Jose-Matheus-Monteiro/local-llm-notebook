@@ -64,6 +64,15 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
                 inactive
             },
         ),
+        Span::raw("   "),
+        Span::styled(
+            "Agentes",
+            if app.view == View::Agents {
+                active
+            } else {
+                inactive
+            },
+        ),
     ]);
     frame.render_widget(tab_bar, tabs);
 
@@ -116,10 +125,10 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
                 })),
             status,
         );
-        let keys = if area.width >= 80 {
-            "  / buscar   i arquivo/pasta   Tab alternar   ↑↓ navegar   PgUp/PgDn ler   q sair"
+        let keys = if area.width >= 90 {
+            "  / buscar   i arquivo/pasta   a agentes   Tab alternar   ↑↓ navegar   PgUp/PgDn ler   q sair"
         } else {
-            "  / busca   i indexa   Tab troca   ↑↓   q sai"
+            "  / busca  i indexa  a agentes  q sai"
         };
         frame.render_widget(Line::from(keys).style(inactive), shortcuts);
     }

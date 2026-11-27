@@ -19,7 +19,25 @@ O **Local Notebook** cria um índice pesquisável de documentos, imagens, áudio
 
 ## Instalação
 
-Tenha **Rust estável**, **Cargo**, **Git** e um **compilador C** para compilar o SQLite embutido. No Ubuntu, o pacote `build-essential` fornece o compilador. O projeto foi validado no Linux.
+### Instalação completa no Ubuntu e Debian
+
+Na raiz do repositório clonado, rode o comando abaixo.
+
+```bash
+bash ./install.sh
+```
+
+O instalador prepara Rust e Cargo quando necessário, instala Poppler, Tesseract com português e inglês e FFmpeg, e prepara Whisper.cpp com o modelo multilíngue `tiny`. Ele pede `sudo` para os pacotes do APT quando precisar. O executável fica em `~/.local/bin` e os componentes de transcrição ficam no diretório local de dados. O instalador adiciona o diretório do executável ao `PATH` para novas sessões Bash e Zsh. Use `--no-path` para gerenciar o seu `PATH` manualmente.
+
+Depois de instalar, abra um novo terminal em qualquer pasta e execute o comando abaixo.
+
+```bash
+local-notebook start
+```
+
+### Instalação manual com Cargo
+
+Tenha **Rust estável 1.89 ou mais recente**, **Cargo**, **Git** e um **compilador C** para compilar o SQLite embutido. No Ubuntu, o pacote `build-essential` fornece o compilador. O projeto foi validado no Linux.
 
 ```bash
 cargo install --git https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.git --locked
@@ -33,7 +51,7 @@ Se já tiver clonado o projeto, instale a partir da raiz com `cargo install --pa
 
 ```bash
 cargo build --release --locked
-./target/release/local-notebook
+./target/release/local-notebook start
 ```
 
 No Linux, você também pode copiar esse binário para `~/.local/bin` com `install -Dm755 ./target/release/local-notebook ~/.local/bin/local-notebook`.
@@ -73,7 +91,7 @@ export LOCAL_NOTEBOOK_WHISPER_BIN="$PWD/build/bin/whisper-cli"
 export LOCAL_NOTEBOOK_WHISPER_MODEL="$PWD/models/ggml-base.bin"
 ```
 
-Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisper-cli` no `PATH` e o modelo `ggml-base.bin` na subpasta `local-notebook/models/` do diretório local de dados. `LOCAL_NOTEBOOK_ASR_LANG=pt` fixa português. O padrão é detectar o idioma. A transcrição roda localmente. [Documentação do Whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisper-cli` no diretório de dados da aplicação e depois no `PATH`. Na subpasta `models/`, ele prefere `ggml-base.bin` e usa `ggml-tiny.bin` quando o base não está disponível. `LOCAL_NOTEBOOK_ASR_LANG=pt` fixa português. O padrão é detectar o idioma. A transcrição roda localmente. [Documentação do Whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 
 </details>
 
@@ -82,16 +100,17 @@ Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisp
 ```bash
 local-notebook ingest ./meus-documentos
 local-notebook search "prazo de reembolso"
-local-notebook
+local-notebook start
 ```
 
-O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta e **`/`** para buscar. Use **`Tab`** para alternar entre biblioteca e resultados, **`↑` / `↓`** para navegar, **`PgUp` / `PgDn`** para rolar a prévia e **`q`** para sair.
+O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para ver os agentes conectados. Use **`Tab`** para alternar entre as telas, **`↑` / `↓`** para navegar, **`PgUp` / `PgDn`** para rolar a prévia e **`q`** para sair.
 
 **Para atualizar uma pasta, execute `ingest` no mesmo caminho novamente.** A leitura é recursiva. Arquivos novos entram no índice, os existentes são atualizados e os removidos da pasta saem do índice. Se a extração de um arquivo falhar, sua versão anterior continua pesquisável.
 
 | Comando | Uso |
 | --- | --- |
 | `local-notebook list` | Lista os arquivos indexados |
+| `local-notebook agents` | Mostra as sessões ativas do MCP; use `--json` para scripts |
 | `local-notebook search "termo" --limit 3` | Retorna até três trechos com fontes |
 | `local-notebook search "termo" --json` | Emite resultados JSON para scripts |
 | `local-notebook remove ./documento.pdf` | Retira o arquivo do índice e preserva o original |
@@ -145,6 +164,10 @@ opencode mcp list
 ```
 
 Selecione no OpenCode um modelo com suporte a chamadas de ferramentas. Isso também permite usar um modelo local configurado no cliente. [Documentação do OpenCode](https://opencode.ai/docs/mcp-servers/)
+
+### Ver os agentes conectados
+
+Com o cliente aberto, rode `local-notebook agents` em outro terminal ou pressione **`a`** no painel. A lista mostra as sessões MCP ativas neste usuário com o nome e a versão informados pelo cliente. As sessões somem quando a conexão termina. O instalador prepara o notebook; registre cada agente que quiser usar com os comandos acima.
 
 ### Testar a integração
 

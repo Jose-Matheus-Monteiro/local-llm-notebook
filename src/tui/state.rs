@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 pub(super) enum View {
     Library,
     Search,
+    Agents,
 }
 
 #[derive(Clone, Copy)]
@@ -23,6 +24,8 @@ pub(super) struct App {
     notebook: Notebook,
     pub(super) documents: Vec<IndexedDocument>,
     pub(super) results: Vec<SearchResult>,
+    pub(super) agents: Vec<ConnectedAgent>,
+    pub(super) agent_error: Option<String>,
     pub(super) view: View,
     pub(super) selected: usize,
     pub(super) scroll: u16,
@@ -40,11 +43,27 @@ impl App {
         self.import.is_some()
     }
 
+    pub(super) fn refresh_agents(&mut self) {
+        match agents::connected() {
+            Ok(agents) => {
+                self.selected = self.selected.min(agents.len().saturating_sub(1));
+                self.agents = agents;
+                self.agent_error = None;
+            }
+            Err(error) => {
+                self.agents.clear();
+                self.agent_error = Some(one_line(&error.to_string()));
+            }
+        }
+    }
+
     pub(super) fn new(notebook: Notebook) -> Result<Self> {
         Ok(Self {
             documents: notebook.list()?,
             notebook,
             results: Vec::new(),
+            agents: Vec::new(),
+            agent_error: None,
             view: View::Library,
             selected: 0,
             scroll: 0,
@@ -167,17 +186,27 @@ impl App {
         let count = match self.view {
             View::Library => self.documents.len(),
             View::Search => self.results.len(),
+            View::Agents => self.agents.len(),
         };
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return true,
             KeyCode::Tab => {
-                self.view = if self.view == View::Library {
-                    View::Search
-                } else {
-                    View::Library
+                self.view = match self.view {
+                    View::Library => View::Search,
+                    View::Search => View::Agents,
+                    View::Agents => View::Library,
                 };
                 self.selected = 0;
                 self.scroll = 0;
+                if self.view == View::Agents {
+                    self.refresh_agents();
+                }
+            }
+            KeyCode::Char('a') => {
+                self.view = View::Agents;
+                self.selected = 0;
+                self.scroll = 0;
+                self.refresh_agents();
             }
             KeyCode::Char('/') => {
                 self.prompt = Some(Prompt::Search);
@@ -204,3 +233,4 @@ impl App {
         false
     }
 }
+use crate::agents::{self, ConnectedAgent};

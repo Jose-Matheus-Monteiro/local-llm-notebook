@@ -1,7 +1,7 @@
 use crate::model::{DEFAULT_LIMIT, MAX_RESULTS};
 use crate::platform::files::{default_db, input_path};
 use crate::terminal::{file_label, heading, one_line, readable, styled};
-use crate::{mcp, store::Notebook, tui};
+use crate::{agents, mcp, store::Notebook, tui};
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand, builder::Styles, builder::styling::AnsiColor};
 use std::io::{self, IsTerminal, Write};
@@ -20,7 +20,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Abre o painel interativo.
-    Ui,
+    #[command(visible_alias = "ui")]
+    Start,
+    /// Mostra as sessões MCP ativas neste usuário.
+    Agents {
+        /// Emite somente JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Indexa arquivos ou pastas recursivamente.
     Ingest {
         #[arg(required = true, value_name = "CAMINHO")]
@@ -62,13 +69,35 @@ pub fn run() -> Result<bool> {
         Cli::command().print_help()?;
         return Ok(true);
     }
+    let command = cli.command.unwrap_or(Command::Start);
     let db = cli.db.map(input_path).map_or_else(default_db, Ok)?;
     let notebook = Notebook::new(db)?;
-    match cli.command.unwrap_or(Command::Ui) {
+    match command {
         Command::Mcp => mcp::run(notebook)?,
-        Command::Ui => {
+        Command::Start => {
             ensure!(interactive, "A interface interativa precisa de um terminal");
             tui::run(notebook)?;
+        }
+        Command::Agents { json } => {
+            let agents = agents::connected()?;
+            if json {
+                let mut stdout = io::stdout().lock();
+                serde_json::to_writer(&mut stdout, &agents)?;
+                writeln!(stdout)?;
+            } else {
+                heading("AGENTES MCP");
+                if agents.is_empty() {
+                    println!("Nenhuma sessão MCP ativa.");
+                }
+                for agent in agents {
+                    println!(
+                        "{}  {}  (PID {})",
+                        one_line(&agent.name),
+                        one_line(&agent.version),
+                        agent.pid
+                    );
+                }
+            }
         }
         Command::Ingest { paths } => {
             heading("INDEXAÇÃO");

@@ -43,20 +43,27 @@ pub(super) fn draw_body(
                 ]))
             })
             .collect(),
+        View::Agents => app
+            .agents
+            .iter()
+            .map(|agent| ListItem::new(one_line(&agent.name)))
+            .collect(),
     };
-    let list_title = if app.view == View::Library {
-        " Documentos "
-    } else {
-        " Resultados "
+    let list_title = match app.view {
+        View::Library => " Documentos ",
+        View::Search => " Resultados ",
+        View::Agents => " Conectados ",
     };
     let block = theme.panel(Span::styled(list_title, theme.bold(theme.mint)));
     if items.is_empty() {
-        let message = if app.view == View::Library {
-            "Pressione i para indexar um arquivo ou pasta."
-        } else if app.query.is_empty() {
-            "Pressione / para buscar."
-        } else {
-            "Nenhum trecho encontrado."
+        let message = match app.view {
+            View::Library => "Pressione i para indexar um arquivo ou pasta.",
+            View::Search if app.query.is_empty() => "Pressione / para buscar.",
+            View::Search => "Nenhum trecho encontrado.",
+            View::Agents => app
+                .agent_error
+                .as_deref()
+                .unwrap_or("Nenhuma sessão MCP ativa."),
         };
         frame.render_widget(
             Paragraph::new(message)
@@ -101,6 +108,25 @@ pub(super) fn draw_body(
                 )
             })
             .unwrap_or((" Trecho ", String::new(), String::new())),
+        View::Agents => app
+            .agents
+            .get(app.selected)
+            .map(|agent| {
+                (
+                    " Sessão MCP ",
+                    one_line(&agent.name),
+                    format!(
+                        "Versão do cliente: {}\nTransporte: stdio\nPID do servidor: {}",
+                        one_line(&agent.version),
+                        agent.pid
+                    ),
+                )
+            })
+            .unwrap_or((
+                " Sessão MCP ",
+                String::new(),
+                "Abra um cliente configurado para iniciar o servidor MCP.".into(),
+            )),
     };
     let block = theme.panel(Span::styled(title, theme.bold(theme.purple)));
     let inner = block.inner(details);

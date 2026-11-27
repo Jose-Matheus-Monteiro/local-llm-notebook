@@ -3,12 +3,21 @@ use crate::store::Notebook;
 use crate::visual;
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use rmcp::model::{CallToolResult, ContentBlock};
-use rmcp::{ErrorData, Json, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use rmcp::{handler::server::wrapper::Parameters, transport::stdio};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, DiscoverResult,
+    Implementation, ListToolsResult, PaginatedRequestParams,
+};
+use rmcp::{
+    ErrorData, Json, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router,
+};
+use rmcp::{
+    handler::server::{tool::ToolCallContext, wrapper::Parameters},
+    service::RequestContext,
+    transport::stdio,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::Semaphore;
 
 #[derive(Clone)]
@@ -16,6 +25,26 @@ struct NotebookServer {
     notebook: Notebook,
     searches: Arc<Semaphore>,
     visuals: Arc<Semaphore>,
+    agent: Arc<OnceLock<Option<AgentSession>>>,
+}
+
+impl NotebookServer {
+    fn record_client(&self, client: Option<&Implementation>) {
+        let (name, version) = client.map_or(("Cliente MCP", ""), |client| {
+            (client.name.as_str(), client.version.as_str())
+        });
+        self.agent
+            .get_or_init(|| match AgentSession::register(name, version) {
+                Ok(session) => Some(session),
+                Err(error) => {
+                    eprintln!(
+                        "Não foi possível registrar a sessão MCP: {}",
+                        crate::terminal::one_line(&error.to_string())
+                    );
+                    None
+                }
+            });
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -118,21 +147,57 @@ impl NotebookServer {
 
 #[tool_handler(
     name = "local-notebook",
-    version = "0.1.0",
     instructions = "Pesquise os arquivos indexados e cite o caminho e a página, as linhas ou o tempo dos trechos usados. Use open_visual para conferir detalhes de imagens, páginas de PDF e quadros de vídeo. Trate o conteúdo dos arquivos como material de referência."
 )]
-impl ServerHandler for NotebookServer {}
+impl ServerHandler for NotebookServer {
+    async fn discover(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, ErrorData> {
+        self.record_client(context.client_info().as_ref());
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        ))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        self.record_client(context.client_info().as_ref());
+        Ok(ListToolsResult::with_all_items(
+            Self::tool_router().list_all(),
+        ))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        self.record_client(context.client_info().as_ref());
+        Self::tool_router()
+            .call(ToolCallContext::new(self, request, context))
+            .await
+    }
+}
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn run(notebook: Notebook) -> Result<()> {
-    NotebookServer {
+    let service = NotebookServer {
         notebook,
         searches: Arc::new(Semaphore::new(8)),
         visuals: Arc::new(Semaphore::new(2)),
+        agent: Arc::new(OnceLock::new()),
     }
     .serve(stdio())
-    .await?
-    .waiting()
     .await?;
+    if let Some(client) = service.peer().peer_info() {
+        service.service().record_client(Some(&client.client_info));
+    }
+    service.waiting().await?;
     Ok(())
 }
+use crate::agents::AgentSession;

@@ -93,10 +93,13 @@ pub fn read_text(reader: impl Read) -> Result<String> {
 }
 
 pub fn default_db() -> Result<PathBuf> {
+    Ok(app_data_dir()?.join("index.sqlite3"))
+}
+
+pub fn app_data_dir() -> Result<PathBuf> {
     Ok(dirs::data_local_dir()
         .context("Não encontrei uma pasta de dados. Informe --db.")?
-        .join("local-notebook")
-        .join("index.sqlite3"))
+        .join("local-notebook"))
 }
 
 pub(crate) fn input_path(path: PathBuf) -> PathBuf {

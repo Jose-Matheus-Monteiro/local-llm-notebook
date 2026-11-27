@@ -4,6 +4,17 @@ Mudanças do Local Notebook que afetam quem usa, instala ou mantém o projeto. A
 
 ## Não lançado
 
+### Adicionado
+
+- Instalador de um comando para Linux com APT, com dependências de PDF, OCR e mídia, Whisper.cpp e modelo multilíngue local.
+- Comando `local-notebook start` para abrir o painel de qualquer pasta após a instalação.
+- Comando `local-notebook agents` e tela **Agentes** para acompanhar as sessões MCP ativas.
+
+### Segurança
+
+- Sessões MCP usam arquivos locais privados e bloqueios do sistema. A listagem ignora registros que sobraram após o encerramento de um processo.
+- O instalador verifica a soma SHA-256 do Whisper.cpp e do modelo baixado.
+
 ## 0.1.0 — 2026-11-27
 
 Primeira versão pública do código-fonte.
