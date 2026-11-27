@@ -1,6 +1,6 @@
 [package]
 name = "local-llm-notebook"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Caderno local de documentos com busca SQLite e MCP via stdio"
@@ -34,3 +34,6 @@ zip = { version = "4.6", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event"] }

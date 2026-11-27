@@ -49,6 +49,13 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    #[cfg(unix)]
+    pub(crate) fn is_notebook_filename(name: &str) -> bool {
+        name.strip_prefix(PREFIX)
+            .and_then(|name| name.strip_suffix(SUFFIX))
+            .is_some_and(valid_id)
+    }
+
     pub fn discover(mut primary: Notebook) -> Result<Self> {
         primary.managed = true;
         let directory = primary

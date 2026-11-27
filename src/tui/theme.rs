@@ -1,3 +1,4 @@
+use crate::platform::appearance::ColorTheme;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Padding};
@@ -14,7 +15,7 @@ pub(super) struct Theme {
 }
 
 impl Theme {
-    pub(super) fn create() -> Self {
+    pub(super) fn create(preference: ColorTheme) -> Self {
         if std::env::var_os("NO_COLOR").is_some()
             || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
         {
@@ -29,15 +30,27 @@ impl Theme {
                 warning: Color::Reset,
             };
         }
-        Self {
-            background: Color::Rgb(15, 19, 29),
-            panel: Color::Rgb(26, 33, 48),
-            border: Color::Rgb(65, 78, 101),
-            text: Color::Rgb(230, 238, 249),
-            muted: Color::Rgb(155, 171, 195),
-            mint: Color::Rgb(105, 241, 196),
-            purple: Color::Rgb(184, 170, 255),
-            warning: Color::Rgb(255, 175, 138),
+        match preference {
+            ColorTheme::Dark => Self {
+                background: Color::Rgb(5, 8, 13),
+                panel: Color::Rgb(13, 22, 36),
+                border: Color::Rgb(76, 103, 142),
+                text: Color::Rgb(232, 241, 255),
+                muted: Color::Rgb(153, 177, 208),
+                mint: Color::Rgb(108, 203, 255),
+                purple: Color::Rgb(113, 161, 255),
+                warning: Color::Rgb(255, 175, 138),
+            },
+            ColorTheme::Light => Self {
+                background: Color::Rgb(247, 249, 253),
+                panel: Color::Rgb(232, 237, 247),
+                border: Color::Rgb(123, 138, 166),
+                text: Color::Rgb(28, 40, 63),
+                muted: Color::Rgb(73, 88, 113),
+                mint: Color::Rgb(5, 102, 82),
+                purple: Color::Rgb(83, 56, 161),
+                warning: Color::Rgb(151, 66, 28),
+            },
         }
     }
 

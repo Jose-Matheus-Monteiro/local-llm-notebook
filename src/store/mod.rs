@@ -3,15 +3,19 @@ mod import;
 mod query;
 mod scope;
 mod settings;
+mod statistics;
+mod storage;
 
 use anyhow::{Context, Result};
 pub use catalog::{Catalog, GOAL_LIMIT, NAME_LIMIT, NotebookRecord};
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 pub use scope::{NotebookList, SearchScope};
+pub use statistics::IndexStatistics;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
+pub use storage::storage_usage;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -29,6 +33,38 @@ pub struct Notebook {
 }
 
 impl Notebook {
+    #[cfg(unix)]
+    pub(crate) fn is_index(&self) -> Result<bool> {
+        let mut uri = url::Url::from_file_path(&self.path)
+            .map_err(|_| anyhow::anyhow!("Caminho inválido do índice"))?;
+        uri.set_query(Some("immutable=1"));
+        let connection = Connection::open_with_flags(
+            uri.as_str(),
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_URI
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+        if has_table(&connection, "notebook_metadata")? {
+            return Ok(true);
+        }
+        use rusqlite::OptionalExtension;
+        let schema: Option<String> = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='chunks'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(schema.is_some_and(|schema| {
+            let schema = schema.to_ascii_lowercase();
+            schema.contains("using fts5")
+                && ["filename", "path", "line_start", "line_end"]
+                    .iter()
+                    .all(|column| schema.contains(column))
+        }))
+    }
+
     pub fn new(path: PathBuf) -> Result<Self> {
         Ok(Self {
             path: std::path::absolute(path)?,

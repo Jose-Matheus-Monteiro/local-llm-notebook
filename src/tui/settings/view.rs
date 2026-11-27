@@ -2,6 +2,7 @@ use super::{FIELDS, Field, SettingsScreen};
 use crate::settings::IndexSettings;
 use crate::terminal::one_line;
 use crate::tui::theme::Theme;
+use crate::tui::view::draw_shortcuts;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -15,7 +16,7 @@ pub(in crate::tui) fn draw(
     theme: &Theme,
     has_documents: bool,
 ) {
-    if area.width < 32 || area.height < 16 {
+    if area.width < 32 || area.height < 12 {
         frame.render_widget(
             Paragraph::new("Amplie o terminal · Esc voltar").wrap(Wrap { trim: true }),
             area,
@@ -23,8 +24,7 @@ pub(in crate::tui) fn draw(
         return;
     }
 
-    let [header, alert, body, status, footer] = Layout::vertical([
-        Constraint::Length(2),
+    let [alert, body, status, footer] = Layout::vertical([
         Constraint::Length(if area.width >= 68 { 2 } else { 3 }),
         Constraint::Min(3),
         Constraint::Length(2),
@@ -32,15 +32,14 @@ pub(in crate::tui) fn draw(
     ])
     .areas(area);
     let muted = Style::default().fg(theme.muted);
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::styled("  CONFIGURAÇÕES", theme.bold(theme.mint)),
-            Line::styled("  Indexação deste caderno", muted),
-        ])
-        .style(Style::default().bg(theme.panel)),
-        header,
-    );
-    let (warning, color) = if has_documents {
+    let (warning, color) = if screen.theme_selected() {
+        (
+            "A aparência é compartilhada por todos os cadernos.",
+            theme.muted,
+        )
+    } else if screen.field().is_none() {
+        ("Mudar o escopo da busca dispensa reindexação.", theme.muted)
+    } else if has_documents {
         (
             "O caderno já tem arquivos indexados. Reindexe os arquivos afetados depois de salvar.",
             theme.warning,
@@ -96,14 +95,27 @@ pub(in crate::tui) fn draw(
     } else {
         "Esc voltar   ↑↓ navegar   Enter editar   s salvar   PgUp/PgDn ler"
     };
-    frame.render_widget(
-        Paragraph::new(keys).style(muted).wrap(Wrap { trim: true }),
-        footer,
-    );
+    draw_shortcuts(frame, footer, keys, muted);
 }
 
 fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &Theme) {
-    let items = FIELDS.iter().map(|field| {
+    let scope = screen.scope_label.as_ref().map(|label| {
+        ListItem::new(Line::from(vec![
+            Span::raw("Escopo da busca"),
+            Span::styled(
+                format!("  {}", one_line(label)),
+                Style::default().fg(theme.muted),
+            ),
+        ]))
+    });
+    let appearance = ListItem::new(Line::from(vec![
+        Span::raw("Tema"),
+        Span::styled(
+            format!("  {}", screen.color_theme.label()),
+            Style::default().fg(theme.muted),
+        ),
+    ]));
+    let fields = FIELDS.iter().map(|field| {
         let overridden = field.environment().is_some();
         let value = field.display(if overridden {
             &screen.environment
@@ -125,7 +137,7 @@ fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &T
             Span::styled(format!("  {value}"), Style::default().fg(theme.muted)),
         ]))
     });
-    let list = List::new(items)
+    let list = List::new(scope.into_iter().chain([appearance]).chain(fields))
         .block(theme.panel(Span::styled(" Ajustes ", theme.bold(theme.mint))))
         .highlight_symbol("▸ ")
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
@@ -137,7 +149,41 @@ fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &T
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, screen: &mut SettingsScreen, theme: &Theme) {
-    let field = FIELDS[screen.selected];
+    if screen.theme_selected() {
+        let block = theme.panel(Span::styled(" Tema ", theme.bold(theme.purple)));
+        let lines = vec![
+            Line::styled(
+                format!("Valor · {}", screen.color_theme.label()),
+                theme.bold(theme.mint),
+            ),
+            Line::from(
+                "Pressione Enter para alternar entre Claro e Escuro. A mudança é aplicada e salva na hora.",
+            ),
+            Line::default(),
+            Line::from("Padrão · Escuro"),
+        ];
+        draw_detail_lines(frame, area, block, lines, screen);
+        return;
+    }
+    let Some(field) = screen.field() else {
+        let block = theme.panel(Span::styled(" Escopo da busca ", theme.bold(theme.purple)));
+        let lines = vec![
+            Line::styled(
+                format!(
+                    "Valor · {}",
+                    one_line(screen.scope_label.as_deref().unwrap_or_default())
+                ),
+                theme.bold(theme.mint),
+            ),
+            Line::from(
+                "Pressione Enter para escolher todos os cadernos ou um caderno específico. O escopo salvo vale para o painel, o comando search e o MCP.",
+            ),
+            Line::default(),
+            Line::from("Padrão · Todos os cadernos"),
+        ];
+        draw_detail_lines(frame, area, block, lines, screen);
+        return;
+    };
     let env = field.environment();
     let block = theme.panel(Span::styled(
         format!(" {} ", field.label()),
@@ -199,6 +245,17 @@ fn draw_details(frame: &mut Frame, area: Rect, screen: &mut SettingsScreen, them
             one_line(&path.to_string_lossy())
         )));
     }
+    draw_detail_lines(frame, area, block, lines, screen);
+}
+
+fn draw_detail_lines<'a>(
+    frame: &mut Frame,
+    area: Rect,
+    block: ratatui::widgets::Block<'a>,
+    lines: Vec<Line<'a>>,
+    screen: &mut SettingsScreen,
+) {
+    let inner = block.inner(area);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
     screen.detail_height = inner.height.max(1);
     if inner.width > 0 {

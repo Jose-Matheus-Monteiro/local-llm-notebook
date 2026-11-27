@@ -1,5 +1,6 @@
 mod view;
 
+use crate::platform::appearance::ColorTheme;
 pub(super) use view::draw;
 
 use crate::platform::{environment, files::input_path};
@@ -153,6 +154,8 @@ pub(super) struct SettingsScreen {
     saved: IndexSettings,
     draft: IndexSettings,
     environment: IndexSettings,
+    scope_label: Option<String>,
+    color_theme: ColorTheme,
     selected: usize,
     editing: Option<String>,
     message: String,
@@ -161,12 +164,33 @@ pub(super) struct SettingsScreen {
     detail_height: u16,
 }
 
+pub(super) enum Action {
+    Stay,
+    Back,
+    OpenScope,
+    SaveTheme(ColorTheme),
+}
+
 impl SettingsScreen {
-    pub(super) fn new(saved: IndexSettings) -> Result<Self> {
+    pub(super) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub(super) fn has_changes(&self) -> bool {
+        self.draft != self.saved
+    }
+
+    pub(super) fn new(
+        saved: IndexSettings,
+        scope_label: Option<&str>,
+        color_theme: ColorTheme,
+    ) -> Result<Self> {
         Ok(Self {
             draft: saved.clone(),
             environment: saved.clone().with_environment()?,
             saved,
+            scope_label: scope_label.map(str::to_owned),
+            color_theme,
             selected: 0,
             editing: None,
             message: String::new(),
@@ -174,6 +198,35 @@ impl SettingsScreen {
             detail_scroll: 0,
             detail_height: 1,
         })
+    }
+
+    fn field(&self) -> Option<Field> {
+        let offset = self.theme_position() + 1;
+        self.selected.checked_sub(offset).map(|index| FIELDS[index])
+    }
+
+    fn theme_position(&self) -> usize {
+        usize::from(self.scope_label.is_some())
+    }
+
+    fn theme_selected(&self) -> bool {
+        self.selected == self.theme_position()
+    }
+
+    pub(super) fn theme_saved(&mut self, theme: ColorTheme) {
+        self.color_theme = theme;
+        self.notify(
+            format!("Tema {} salvo.", theme.label().to_lowercase()),
+            false,
+        );
+    }
+
+    pub(super) fn scope_saved(&mut self, label: &str) {
+        self.scope_label = Some(label.to_owned());
+        self.notify(
+            "Escopo salvo. Vale para as próximas buscas.".to_owned(),
+            false,
+        );
     }
 
     pub(super) fn paste(&mut self, text: &str) {
@@ -187,9 +240,14 @@ impl SettingsScreen {
         }
     }
 
-    pub(super) fn key(&mut self, key: KeyEvent, notebook: &Notebook, has_documents: bool) -> bool {
-        let field = FIELDS[self.selected];
-        if let Some(value) = &mut self.editing {
+    pub(super) fn key(
+        &mut self,
+        key: KeyEvent,
+        notebook: &Notebook,
+        has_documents: bool,
+    ) -> Action {
+        let field = self.field();
+        if let (Some(field), Some(value)) = (field, &mut self.editing) {
             match key.code {
                 KeyCode::Esc => self.editing = None,
                 KeyCode::Enter => match field.edit(&mut self.draft, value.trim()) {
@@ -216,22 +274,32 @@ impl SettingsScreen {
                 }
                 _ => (),
             }
-            return false;
+            return Action::Stay;
         }
         let selected_before = self.selected;
+        let last_field = FIELDS.len() + self.theme_position();
         match key.code {
-            KeyCode::Esc => return true,
+            KeyCode::Esc => return Action::Back,
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-            KeyCode::Down => self.selected = (self.selected + 1).min(FIELDS.len() - 1),
+            KeyCode::Down => self.selected = (self.selected + 1).min(last_field),
             KeyCode::Home => self.selected = 0,
-            KeyCode::End => self.selected = FIELDS.len() - 1,
+            KeyCode::End => self.selected = last_field,
             KeyCode::PageUp => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(self.detail_height)
             }
             KeyCode::PageDown => {
                 self.detail_scroll = self.detail_scroll.saturating_add(self.detail_height)
             }
-            KeyCode::Enter if field.environment().is_none() => {
+            KeyCode::Enter if self.theme_selected() => {
+                return Action::SaveTheme(self.color_theme.alternate());
+            }
+            KeyCode::Enter => {
+                let Some(field) = field else {
+                    return Action::OpenScope;
+                };
+                if field.environment().is_some() {
+                    return Action::Stay;
+                }
                 self.message.clear();
                 self.detail_scroll = 0;
                 match field {
@@ -265,10 +333,10 @@ impl SettingsScreen {
         if self.selected != selected_before {
             self.detail_scroll = 0;
         }
-        false
+        Action::Stay
     }
 
-    fn notify(&mut self, message: String, has_error: bool) {
+    pub(super) fn notify(&mut self, message: String, has_error: bool) {
         self.message = message;
         self.has_error = has_error;
     }

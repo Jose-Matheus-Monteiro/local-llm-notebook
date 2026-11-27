@@ -2,6 +2,7 @@ use super::{CatalogScreen, Editor, Profile};
 use crate::store::{GOAL_LIMIT, NAME_LIMIT, NotebookRecord};
 use crate::terminal::one_line;
 use crate::tui::theme::Theme;
+use crate::tui::view::draw_shortcuts;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -16,29 +17,20 @@ pub(in crate::tui) fn draw(
     active: Option<&Path>,
     theme: &Theme,
 ) {
-    if area.width < 32 || area.height < 12 {
+    if area.width < 32 || area.height < 9 {
         frame.render_widget(
             Paragraph::new("Amplie o terminal para ver os cadernos.").wrap(Wrap { trim: true }),
             area,
         );
         return;
     }
-    let [header, body, status, footer] = Layout::vertical([
-        Constraint::Length(2),
+    let [body, status, footer] = Layout::vertical([
         Constraint::Min(0),
         Constraint::Length(2),
         Constraint::Length(if area.width >= 76 { 1 } else { 2 }),
     ])
     .areas(area);
     let muted = Style::default().fg(theme.muted);
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::styled("  CADERNOS", theme.bold(theme.mint)),
-            Line::styled("  Índices locais", muted),
-        ])
-        .style(Style::default().bg(theme.panel)),
-        header,
-    );
     let keys = match &screen.editor {
         Some(Editor::Profile(profile)) => {
             draw_profile(frame, body, profile, theme);
@@ -87,10 +79,7 @@ pub(in crate::tui) fn draw(
             .wrap(Wrap { trim: true }),
         status,
     );
-    frame.render_widget(
-        Paragraph::new(keys).style(muted).wrap(Wrap { trim: true }),
-        footer,
-    );
+    draw_shortcuts(frame, footer, keys, muted);
 }
 
 fn draw_profile(frame: &mut Frame, area: Rect, profile: &Profile, theme: &Theme) {
@@ -181,7 +170,11 @@ fn draw_catalog(
         theme.bold(theme.purple),
     ));
     let inner = block.inner(details);
-    let mut lines = notebook_info(record, theme);
+    let mut lines = vec![Line::styled(
+        one_line(&record.name),
+        theme.bold(theme.purple),
+    )];
+    lines.extend(notebook_details(record, theme));
     lines.extend([
         Line::default(),
         Line::styled("Banco para --db", theme.bold(theme.mint)),
@@ -200,14 +193,16 @@ fn draw_catalog(
     frame.render_widget(paragraph.block(block).scroll((screen.scroll, 0)), details);
 }
 
-pub(in crate::tui) fn notebook_info(record: &NotebookRecord, theme: &Theme) -> Vec<Line<'static>> {
+pub(in crate::tui) fn notebook_details(
+    record: &NotebookRecord,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
     let goal = if record.goal.is_empty() {
         "Sem objetivo informado".to_owned()
     } else {
         one_line(&record.goal)
     };
     vec![
-        Line::styled(one_line(&record.name), theme.bold(theme.purple)),
         Line::from(format!("Criado em · {}", record.created_at)),
         Line::from(format!("Modificado em · {}", record.modified_at)),
         Line::styled("Objetivo", theme.bold(theme.mint)),

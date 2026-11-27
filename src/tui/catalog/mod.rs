@@ -1,6 +1,6 @@
 mod view;
 
-pub(super) use view::{draw, notebook_info};
+pub(super) use view::{draw, notebook_details};
 
 use crate::store::{Catalog, GOAL_LIMIT, NAME_LIMIT, NotebookRecord};
 use anyhow::{Context, Result, ensure};
@@ -12,7 +12,7 @@ pub(super) enum Action {
     Back,
     Quit,
     Open(NotebookRecord),
-    Updated(NotebookRecord),
+    Updated,
     Deleted(PathBuf),
 }
 
@@ -198,10 +198,10 @@ impl CatalogScreen {
                             .notebook
                             .record()?
                             .context("Caderno indisponível.")?;
-                        self.records[self.selected] = updated.clone();
+                        self.records[self.selected] = updated;
                         self.editor = None;
                         self.notify("Dados do caderno atualizados.".to_owned(), false);
-                        return Ok(Action::Updated(updated));
+                        return Ok(Action::Updated);
                     }
                     let record = catalog.create(name, goal)?;
                     return Ok(Action::Open(record));

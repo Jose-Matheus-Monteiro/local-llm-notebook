@@ -1,7 +1,8 @@
 use super::panels::draw_body;
+use super::resources::Resources;
 use super::settings;
 use super::sidebar::draw_sidebar;
-use super::state::{App, LibraryFocus, Prompt, View};
+use super::state::{App, LibraryFocus, MenuAction, Prompt, View};
 use super::theme::Theme;
 use super::{catalog, import};
 use crate::terminal::{file_label, one_line};
@@ -11,27 +12,12 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 
-pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
+pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &Resources) {
     let area = frame.area();
     frame.render_widget(
         Block::default().style(Style::default().fg(theme.text).bg(theme.background)),
         area,
     );
-    if app.notebooks.is_some() {
-        let active = app.notebook_path().map(std::path::Path::to_path_buf);
-        if let Some(screen) = &mut app.notebooks {
-            catalog::draw(frame, area, screen, active.as_deref(), theme);
-        }
-        return;
-    }
-    if let Some(settings) = &mut app.settings {
-        settings::draw(frame, area, settings, theme, !app.documents.is_empty());
-        return;
-    }
-    if let Some(scope) = &app.scope_screen {
-        scope.draw(frame, area, theme);
-        return;
-    }
     if let Some(import) = &mut app.import
         && import.visible
     {
@@ -50,66 +36,79 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
     } else {
         1
     };
-    let [header, tabs, body, status, shortcuts] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(2),
-        Constraint::Min(4),
+    let muted = Style::default().fg(theme.muted);
+    let header = header(app, theme, resources, area.width);
+    let header_height = header
+        .line_count(area.width)
+        .min(usize::from(area.height - 8));
+    let active = theme.bold(theme.purple).add_modifier(Modifier::UNDERLINED);
+    let inactive = muted;
+    let selected = app.active_menu().unwrap_or(match app.view {
+        View::Library => MenuAction::Library,
+        View::Search => MenuAction::Search,
+    });
+    let mut tab_lines = Vec::new();
+    let mut line = Line::default();
+    for (action, shortcut, label) in [
+        (MenuAction::Library, "l", "Biblioteca"),
+        (MenuAction::Search, "p", "Busca"),
+        (MenuAction::Notebooks, "b", "Notebooks"),
+        (MenuAction::Settings, "c", "Configurações"),
+        (MenuAction::Database, "m", "Banco de dados"),
+    ] {
+        if action == MenuAction::Notebooks && !app.catalog_enabled() {
+            continue;
+        }
+        let style = if action == selected { active } else { inactive };
+        let entry = Line::from(vec![
+            Span::raw("  "),
+            Span::styled(shortcut, theme.bold(theme.mint)),
+            Span::raw(" "),
+            Span::styled(label, style),
+        ]);
+        if line.width() + entry.width() > usize::from(area.width) && !line.spans.is_empty() {
+            tab_lines.push(std::mem::take(&mut line));
+        }
+        line.spans.extend(entry.spans);
+    }
+    tab_lines.push(line);
+    let [header_area, _, tabs, content] = Layout::vertical([
+        Constraint::Length(header_height as u16),
+        Constraint::Length(1),
+        Constraint::Length(tab_lines.len().max(2) as u16),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+    frame.render_widget(header, header_area);
+    frame.render_widget(Paragraph::new(tab_lines), tabs);
+
+    if app.database_open
+        && let Some(screen) = &mut app.database
+    {
+        screen.draw(frame, content, theme);
+        return;
+    }
+    if app.notebooks.is_some() {
+        let active_path = app.notebook_path().map(std::path::Path::to_path_buf);
+        if let Some(screen) = &mut app.notebooks {
+            catalog::draw(frame, content, screen, active_path.as_deref(), theme);
+        }
+        return;
+    }
+    if let Some(scope) = &app.scope_screen {
+        scope.draw(frame, content, theme);
+        return;
+    }
+    if let Some(screen) = &mut app.settings {
+        settings::draw(frame, content, screen, theme, !app.documents.is_empty());
+        return;
+    }
+    let [body, status, shortcuts] = Layout::vertical([
+        Constraint::Min(0),
         Constraint::Length(2),
         Constraint::Length(shortcut_rows),
     ])
-    .areas(area);
-    let header_text = vec![
-        Line::from(vec![
-            Span::styled(
-                concat!("  ◆  ", env!("CARGO_PKG_NAME")),
-                theme.bold(theme.mint),
-            ),
-            Span::styled(
-                concat!("  v", env!("CARGO_PKG_VERSION")),
-                Style::default().fg(theme.muted),
-            ),
-        ]),
-        Line::from(Span::styled(
-            format!(
-                "     {} · ativo · {} documento(s)",
-                one_line(app.notebook_name()),
-                app.documents.len()
-            ),
-            Style::default().fg(theme.muted),
-        )),
-        Line::styled(
-            format!("     Busca · {}", one_line(&app.scope_label)),
-            Style::default().fg(theme.muted),
-        ),
-    ];
-    frame.render_widget(
-        Paragraph::new(header_text).style(Style::default().bg(theme.panel)),
-        header,
-    );
-    let active = theme.bold(theme.purple).add_modifier(Modifier::UNDERLINED);
-    let inactive = Style::default().fg(theme.muted);
-    let tab_bar = Line::from(vec![
-        Span::raw("  "),
-        Span::styled(
-            "Biblioteca",
-            if app.view == View::Library {
-                active
-            } else {
-                inactive
-            },
-        ),
-        Span::raw("   "),
-        Span::styled(
-            "Busca",
-            if app.view == View::Search {
-                active
-            } else {
-                inactive
-            },
-        ),
-    ]);
-    frame.render_widget(tab_bar, tabs);
-
+    .areas(content);
     draw_dashboard(frame, body, app, theme);
 
     if let Some(prompt) = &app.prompt {
@@ -127,9 +126,11 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
                     ]),
                     status,
                 );
-                frame.render_widget(
-                    Line::styled("  Enter desindexar   Esc cancelar", inactive),
+                draw_shortcuts(
+                    frame,
                     shortcuts,
+                    "Enter desindexar   Esc cancelar",
+                    inactive,
                 );
                 return;
             }
@@ -147,10 +148,7 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
             ]),
             status,
         );
-        frame.render_widget(
-            Line::from("  Enter confirmar   Esc cancelar").style(inactive),
-            shortcuts,
-        );
+        draw_shortcuts(frame, shortcuts, "Enter confirmar   Esc cancelar", inactive);
     } else {
         let notice = if app.warning && !app.notice.is_empty() {
             app.notice.clone()
@@ -179,31 +177,70 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme) {
                 })),
             status,
         );
-        let keys = match (app.view, app.library_focus, app.catalog_enabled()) {
-            (View::Search, _, true) => {
-                "Tab biblioteca   s escopo   / buscar   ↑↓ navegar   PgUp/PgDn ler"
+        let keys = match (app.view, app.library_focus) {
+            (View::Search, _) => "Tab próxima aba   / buscar   ↑↓ navegar   PgUp/PgDn ler",
+            (View::Library, LibraryFocus::Notebooks) => {
+                "Tab foco   ↑↓ selecionar   Enter abrir   PgUp/PgDn ler"
             }
-            (View::Search, _, false) => "Tab biblioteca   / buscar   ↑↓ navegar   PgUp/PgDn ler",
-            (View::Library, LibraryFocus::Notebooks, _) => {
-                "Tab foco   ↑↓ selecionar   Enter abrir   b notebooks   PgUp/PgDn ler"
+            (View::Library, LibraryFocus::Agents) => {
+                "Tab busca   ↑↓ sessões   PgUp/PgDn rolar   Esc documentos"
             }
-            (View::Library, LibraryFocus::Agents, _) => {
-                "Tab foco   ↑↓ sessões   PgUp/PgDn rolar   Esc documentos"
-            }
-            (View::Library, LibraryFocus::Documents, true) => {
-                "Tab foco  s escopo  / buscar  i importar  d desindexar  b notebooks  c config  q sair"
-            }
-            (View::Library, LibraryFocus::Documents, false) => {
-                "Tab foco  a agentes  / buscar  i importar  d desindexar  c config  q sair"
+            (View::Library, LibraryFocus::Documents) => {
+                "Tab agentes   / buscar   i importar   d desindexar   q sair"
             }
         };
-        frame.render_widget(
-            Paragraph::new(keys)
-                .style(inactive)
-                .wrap(Wrap { trim: true }),
-            shortcuts,
-        );
+        draw_shortcuts(frame, shortcuts, keys, inactive);
     }
+}
+
+pub(in crate::tui) fn draw_shortcuts(frame: &mut Frame, area: Rect, keys: &str, style: Style) {
+    let paragraph = Paragraph::new(keys).style(style).wrap(Wrap { trim: true });
+    let height = paragraph
+        .line_count(area.width)
+        .min(usize::from(area.height)) as u16;
+    frame.render_widget(
+        paragraph,
+        Rect::new(area.x, area.bottom() - height, area.width, height),
+    );
+}
+
+fn header(app: &App, theme: &Theme, resources: &Resources, width: u16) -> Paragraph<'static> {
+    let muted = Style::default().fg(theme.muted);
+    let mut line = Line::from(vec![
+        Span::styled(
+            concat!("  ◆  ", env!("CARGO_PKG_NAME")),
+            theme.bold(theme.mint),
+        ),
+        Span::styled(
+            concat!("  v", env!("CARGO_PKG_VERSION")),
+            Style::default()
+                .fg(theme.text)
+                .add_modifier(Modifier::ITALIC),
+        ),
+    ]);
+    let separator = Span::styled("  │  ", muted);
+    let mut lines = Vec::new();
+    for (label, value) in [
+        ("RAM", resources.memory()),
+        ("Disco ocupado", resources.disk()),
+        ("Busca", one_line(&app.scope_label)),
+    ] {
+        let field = Line::from(vec![
+            Span::styled(label, theme.bold(theme.purple)),
+            Span::styled(" · ", muted),
+            Span::styled(value, theme.bold(theme.text)),
+        ]);
+        if line.width() + separator.width() + field.width() <= usize::from(width) {
+            line.push_span(separator.clone());
+        } else {
+            lines.push(std::mem::replace(&mut line, Line::from("  ")));
+        }
+        line.spans.extend(field.spans);
+    }
+    lines.push(line);
+    Paragraph::new(lines)
+        .style(Style::default().bg(theme.panel))
+        .wrap(Wrap { trim: false })
 }
 
 fn draw_dashboard(frame: &mut Frame, area: Rect, app: &mut App, theme: &Theme) {

@@ -1,10 +1,12 @@
 use super::agent_panel::AgentPanel;
 use super::catalog::{Action as CatalogAction, CatalogScreen};
+use super::database::DatabaseScreen;
 use super::import::ImportScreen;
 use super::search_scope::ScopeScreen;
-use super::settings::SettingsScreen;
+use super::settings::{Action as SettingsAction, SettingsScreen};
 use super::sidebar::NotebookSidebar;
 use crate::model::{DEFAULT_LIMIT, ImportSource, IndexedDocument, SearchResult, SearchResults};
+use crate::platform::appearance::ColorTheme;
 use crate::platform::files::input_path;
 use crate::store::{Catalog, Notebook, NotebookRecord};
 use crate::terminal::one_line;
@@ -12,18 +14,30 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum View {
     Library,
     Search,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LibraryFocus {
     Notebooks,
     Documents,
     Agents,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MenuAction {
+    Library,
+    Search,
+    Notebooks,
+    Settings,
+    Database,
+}
+
+#[cfg(test)]
+mod tests;
 
 pub(super) enum Prompt {
     Search,
@@ -31,22 +45,8 @@ pub(super) enum Prompt {
     Remove(String),
 }
 
-struct ActiveNotebook {
-    notebook: Notebook,
-    name: String,
-}
-
-impl From<NotebookRecord> for ActiveNotebook {
-    fn from(record: NotebookRecord) -> Self {
-        Self {
-            notebook: record.notebook,
-            name: record.name,
-        }
-    }
-}
-
 pub(super) struct App {
-    active: Option<ActiveNotebook>,
+    active: Option<Notebook>,
     catalog: Option<Catalog>,
     pub(super) notebooks: Option<CatalogScreen>,
     pub(super) sidebar: Option<NotebookSidebar>,
@@ -65,28 +65,26 @@ pub(super) struct App {
     pub(super) warning: bool,
     pub(super) import: Option<ImportScreen>,
     pub(super) settings: Option<SettingsScreen>,
+    pub(super) color_theme: ColorTheme,
+    pub(super) database: Option<DatabaseScreen>,
+    pub(super) database_open: bool,
     pub(super) scope_screen: Option<ScopeScreen>,
     pub(super) scope_label: String,
+    pub(super) storage_revision: u64,
 }
 
 impl App {
     pub(super) fn new(notebook: Notebook, manage_catalog: bool) -> Result<Self> {
         let (catalog, active) = if manage_catalog {
             let catalog = Catalog::open(notebook)?;
-            let active = catalog.primary()?.map(ActiveNotebook::from);
+            let active = catalog.primary()?.map(|record| record.notebook);
             (Some(catalog), active)
         } else {
-            (
-                None,
-                Some(ActiveNotebook {
-                    notebook,
-                    name: "Caderno externo".to_owned(),
-                }),
-            )
+            (None, Some(notebook))
         };
         let documents = active
             .as_ref()
-            .map(|active| active.notebook.list())
+            .map(Notebook::list)
             .transpose()?
             .unwrap_or_default();
         let notebooks = if active.is_none() {
@@ -118,28 +116,33 @@ impl App {
             warning: false,
             import: None,
             settings: None,
+            color_theme: ColorTheme::default(),
+            database: None,
+            database_open: false,
             scope_screen: None,
             scope_label: "Banco selecionado por --db".to_owned(),
+            storage_revision: 0,
         };
         app.refresh_sidebar();
         Ok(app)
     }
 
-    pub(super) fn notebook_name(&self) -> &str {
-        self.active
-            .as_ref()
-            .map_or("", |active| active.name.as_str())
-    }
-
     pub(super) fn notebook_path(&self) -> Option<&Path> {
-        self.active.as_ref().map(|active| active.notebook.path())
+        self.active.as_ref().map(Notebook::path)
     }
 
     pub(super) fn catalog_enabled(&self) -> bool {
         self.catalog.is_some()
     }
 
+    pub(super) fn storage_sources(&self) -> (Option<Catalog>, Option<Notebook>) {
+        (self.catalog.clone(), self.active.clone())
+    }
+
     fn clear_notebook_view(&mut self) {
+        self.storage_revision = self.storage_revision.wrapping_add(1);
+        self.database_open = false;
+        self.database = None;
         self.import = None;
         self.documents.clear();
         self.results.clear();
@@ -161,14 +164,7 @@ impl App {
                     Ok(scope) => scope.label(&records),
                     Err(_) => "Escopo indisponível".to_owned(),
                 };
-                if let Some(active) = &mut self.active
-                    && let Some(record) = records
-                        .iter()
-                        .find(|record| record.notebook.path() == active.notebook.path())
-                {
-                    active.name.clone_from(&record.name);
-                }
-                let path = self.active.as_ref().map(|active| active.notebook.path());
+                let path = self.active.as_ref().map(Notebook::path);
                 sidebar.replace(records, path, self.library_focus == LibraryFocus::Notebooks);
             }
             Err(error) => self.notice(format!("Cadernos · {error:#}"), true),
@@ -179,7 +175,7 @@ impl App {
         let documents = record.notebook.list()?;
         self.clear_notebook_view();
         self.documents = documents;
-        self.active = Some(record.into());
+        self.active = Some(record.notebook);
         self.unfocus_sidebar();
         self.refresh_sidebar();
         Ok(())
@@ -187,7 +183,7 @@ impl App {
 
     fn unfocus_sidebar(&mut self) {
         if let Some(sidebar) = &mut self.sidebar {
-            sidebar.unfocus(self.active.as_ref().map(|active| active.notebook.path()));
+            sidebar.unfocus(self.active.as_ref().map(Notebook::path));
         }
     }
 
@@ -211,15 +207,9 @@ impl App {
                     self.notebooks = None;
                 }
             }
-            CatalogAction::Updated(record) => {
-                if let Some(active) = &mut self.active
-                    && active.notebook.path() == record.notebook.path()
-                {
-                    active.name = record.name;
-                }
-                self.refresh_sidebar();
-            }
+            CatalogAction::Updated => self.refresh_sidebar(),
             CatalogAction::Deleted(path) => {
+                self.storage_revision = self.storage_revision.wrapping_add(1);
                 if self.notebook_path() == Some(path.as_path()) {
                     self.active = None;
                     self.clear_notebook_view();
@@ -285,7 +275,7 @@ impl App {
             },
             Prompt::Import => {
                 let source = ImportSource::from(input_path(PathBuf::from(value)));
-                self.import = Some(ImportScreen::start(active.notebook.clone(), source));
+                self.import = Some(ImportScreen::start(active.clone(), source));
                 self.notice("", false);
             }
         }
@@ -299,7 +289,7 @@ impl App {
             .active
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Selecione um caderno"))?;
-        active.notebook.search(query, DEFAULT_LIMIT)
+        active.search(query, DEFAULT_LIMIT)
     }
 
     fn scope_key(&mut self, code: KeyCode) {
@@ -313,6 +303,9 @@ impl App {
                     self.scope_screen = None;
                     self.refresh_sidebar();
                     self.notice(format!("Escopo salvo · {}", self.scope_label), false);
+                    if let Some(settings) = &mut self.settings {
+                        settings.scope_saved(&self.scope_label);
+                    }
                     if !self.query.is_empty() {
                         self.results.clear();
                         match self.search(&self.query) {
@@ -331,9 +324,24 @@ impl App {
         }
     }
 
+    fn open_scope(&mut self) {
+        if let Some(catalog) = &self.catalog {
+            match ScopeScreen::new(catalog) {
+                Ok(screen) => self.scope_screen = Some(screen),
+                Err(error) => {
+                    if let Some(settings) = &mut self.settings {
+                        settings.notify(error.to_string(), true);
+                    } else {
+                        self.notice(error.to_string(), true);
+                    }
+                }
+            }
+        }
+    }
+
     fn remove_document(&mut self, path: &str) {
         let Some(active) = &self.active else { return };
-        match active.notebook.remove_indexed(path) {
+        match active.remove_indexed(path) {
             Ok(chunks) => match self.refresh_index() {
                 Ok(()) if chunks == 0 => self.notice("O documento já saiu do índice.", false),
                 Ok(()) => {
@@ -359,10 +367,11 @@ impl App {
     }
 
     fn refresh_index(&mut self) -> Result<()> {
+        self.storage_revision = self.storage_revision.wrapping_add(1);
         let Some(active) = &self.active else {
             return Ok(());
         };
-        self.documents = active.notebook.list()?;
+        self.documents = active.list()?;
         if !self.query.is_empty() {
             self.results = self.search(&self.query)?.results;
         }
@@ -393,24 +402,179 @@ impl App {
     }
 
     fn tab(&mut self, backwards: bool) {
-        if self.view == View::Search {
-            self.focus_library(LibraryFocus::Documents);
-            return;
+        use LibraryFocus::{Agents, Documents, Notebooks};
+
+        let first = if self.sidebar.is_some() {
+            Notebooks
+        } else {
+            Documents
+        };
+        let first_action = if self.catalog_enabled() {
+            MenuAction::Notebooks
+        } else {
+            MenuAction::Settings
+        };
+        match (self.active_menu(), backwards) {
+            (Some(MenuAction::Notebooks), false) | (Some(MenuAction::Database), true) => {
+                return self.open_menu_action(MenuAction::Settings);
+            }
+            (Some(MenuAction::Settings), true) if self.catalog_enabled() => {
+                return self.open_menu_action(MenuAction::Notebooks);
+            }
+            (Some(MenuAction::Settings), false) => {
+                return self.open_menu_action(MenuAction::Database);
+            }
+            (Some(MenuAction::Database), false) => {
+                self.database_open = false;
+                self.focus_library(first);
+                return;
+            }
+            (Some(MenuAction::Notebooks | MenuAction::Settings), true) => {
+                return self.open_menu_action(MenuAction::Search);
+            }
+            _ => (),
         }
-        let next = match (self.library_focus, backwards, self.sidebar.is_some()) {
-            (LibraryFocus::Notebooks, false, _) | (LibraryFocus::Agents, true, _) => {
-                LibraryFocus::Documents
+        let next = match (self.view, self.library_focus, backwards) {
+            (View::Search, _, false) => {
+                return self.open_menu_action(first_action);
             }
-            (LibraryFocus::Documents, false, _) | (LibraryFocus::Notebooks, true, _) => {
-                LibraryFocus::Agents
+            (View::Search, _, true) | (View::Library, Documents, false) => Agents,
+            (View::Library, Notebooks, false) | (View::Library, Agents, true) => Documents,
+            (View::Library, Documents, true) if first == Notebooks => Notebooks,
+            (View::Library, Agents, false) => {
+                self.focus_search();
+                return;
             }
-            (LibraryFocus::Agents, false, true) | (LibraryFocus::Documents, true, true) => {
-                LibraryFocus::Notebooks
+            (View::Library, _, true) => {
+                return self.open_menu_action(MenuAction::Database);
             }
-            (LibraryFocus::Agents, false, false) => LibraryFocus::Documents,
-            (LibraryFocus::Documents, true, false) => LibraryFocus::Agents,
         };
         self.focus_library(next);
+    }
+
+    fn focus_search(&mut self) {
+        if self.view != View::Search {
+            self.view = View::Search;
+            self.selected = 0;
+            self.scroll = 0;
+            self.unfocus_sidebar();
+        }
+    }
+
+    fn open_menu_action(&mut self, action: MenuAction) {
+        if self.active_menu() == Some(action) {
+            return;
+        }
+        match action {
+            MenuAction::Library | MenuAction::Search => {
+                self.settings = None;
+                self.notebooks = None;
+                self.database_open = false;
+                if action == MenuAction::Library {
+                    self.focus_library(LibraryFocus::Documents);
+                } else {
+                    self.focus_search();
+                }
+            }
+            MenuAction::Database => {
+                if let Some(screen) = &mut self.database {
+                    screen.refresh();
+                } else if let Some(active) = &self.active {
+                    self.database = Some(DatabaseScreen::new(active.clone()));
+                }
+                self.settings = None;
+                self.notebooks = None;
+                self.database_open = self.database.is_some();
+            }
+            MenuAction::Settings => {
+                self.refresh_sidebar();
+                let Some(active) = &self.active else {
+                    return;
+                };
+                let scope = self.catalog_enabled().then_some(self.scope_label.as_str());
+                match active
+                    .index_settings()
+                    .and_then(|saved| SettingsScreen::new(saved, scope, self.color_theme))
+                {
+                    Ok(settings) => {
+                        self.notebooks = None;
+                        self.database_open = false;
+                        self.settings = Some(settings);
+                    }
+                    Err(error) => self.notice(error.to_string(), true),
+                }
+            }
+            MenuAction::Notebooks => {
+                let Some(catalog) = &self.catalog else { return };
+                if self.import.as_ref().is_some_and(ImportScreen::is_running) {
+                    self.notice("Aguarde a importação para trocar de caderno.", true);
+                } else {
+                    match CatalogScreen::new(catalog, self.notebook_path()) {
+                        Ok(screen) => {
+                            self.settings = None;
+                            self.database_open = false;
+                            self.notebooks = Some(screen);
+                        }
+                        Err(error) => self.notice(error.to_string(), true),
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn active_menu(&self) -> Option<MenuAction> {
+        if self.notebooks.is_some() {
+            Some(MenuAction::Notebooks)
+        } else if self.settings.is_some() {
+            Some(MenuAction::Settings)
+        } else if self.database_open {
+            Some(MenuAction::Database)
+        } else {
+            None
+        }
+    }
+
+    fn menu_key(&mut self, key: KeyEvent) -> bool {
+        if self.active.is_none()
+            || self.prompt.is_some()
+            || self.import.as_ref().is_some_and(|screen| screen.visible)
+            || self
+                .notebooks
+                .as_ref()
+                .is_some_and(|screen| !screen.is_idle())
+            || self
+                .settings
+                .as_ref()
+                .is_some_and(SettingsScreen::is_editing)
+        {
+            return false;
+        }
+
+        let action = match key.code {
+            KeyCode::Char('l') => Some(MenuAction::Library),
+            KeyCode::Char('p') => Some(MenuAction::Search),
+            KeyCode::Char('m') => Some(MenuAction::Database),
+            KeyCode::Char('b') if self.catalog_enabled() => Some(MenuAction::Notebooks),
+            KeyCode::Char('c') => Some(MenuAction::Settings),
+            KeyCode::Tab | KeyCode::BackTab => None,
+            _ => return false,
+        };
+        if action.is_some() && action == self.active_menu() {
+            return true;
+        }
+        if let Some(settings) = &mut self.settings
+            && settings.has_changes()
+        {
+            settings.notify(
+                "Pressione s para salvar ou Esc para descartar.".to_owned(),
+                true,
+            );
+        } else if let Some(action) = action {
+            self.open_menu_action(action);
+        } else {
+            self.tab(key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT));
+        }
+        true
     }
 
     fn pane_key(&mut self, code: KeyCode) -> bool {
@@ -445,7 +609,7 @@ impl App {
             if self
                 .active
                 .as_ref()
-                .is_some_and(|active| active.notebook.path() == record.notebook.path())
+                .is_some_and(|active| active.path() == record.notebook.path())
             {
                 self.focus_library(LibraryFocus::Documents);
             } else if self.import.as_ref().is_some_and(ImportScreen::is_running) {
@@ -470,20 +634,44 @@ impl App {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return true;
         }
-        if self.notebooks.is_some() {
-            return self.catalog_key(key);
-        }
         if self.scope_screen.is_some() {
             self.scope_key(key.code);
             return false;
+        }
+        if self.menu_key(key) {
+            return false;
+        }
+        if self.notebooks.is_some() {
+            return self.catalog_key(key);
         }
         let Some(active) = &self.active else {
             return false;
         };
         if let Some(settings) = &mut self.settings {
-            if settings.key(key, &active.notebook, !self.documents.is_empty()) {
-                self.settings = None;
-                self.refresh_sidebar();
+            match settings.key(key, active, !self.documents.is_empty()) {
+                SettingsAction::Stay => (),
+                SettingsAction::Back => {
+                    self.settings = None;
+                    self.refresh_sidebar();
+                }
+                SettingsAction::OpenScope => self.open_scope(),
+                SettingsAction::SaveTheme(theme) => match theme.save() {
+                    Ok(()) => {
+                        self.color_theme = theme;
+                        settings.theme_saved(theme);
+                    }
+                    Err(error) => settings.notify(format!("{error:#}"), true),
+                },
+            }
+            return false;
+        }
+        if self.database_open
+            && let Some(screen) = &mut self.database
+        {
+            if key.code == KeyCode::Esc {
+                self.database_open = false;
+            } else {
+                screen.key(key.code);
             }
             return false;
         }
@@ -522,57 +710,22 @@ impl App {
         if self.pane_key(key.code) {
             return false;
         }
-        let Some(active) = &self.active else {
-            return false;
-        };
         let count = match self.view {
             View::Library => self.documents.len(),
             View::Search => self.results.len(),
         };
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => return true,
-            KeyCode::Tab | KeyCode::BackTab => {
-                self.tab(
-                    key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
-                );
-            }
             KeyCode::Char('a') => {
                 self.focus_library(LibraryFocus::Agents);
                 self.agent_panel.refresh();
-            }
-            KeyCode::Char('c') => {
-                match active
-                    .notebook
-                    .index_settings()
-                    .and_then(SettingsScreen::new)
-                {
-                    Ok(settings) => self.settings = Some(settings),
-                    Err(error) => self.notice(error.to_string(), true),
-                }
-            }
-            KeyCode::Char('b') if self.catalog.is_some() => {
-                if self.import.as_ref().is_some_and(ImportScreen::is_running) {
-                    self.notice("Aguarde a importação para trocar de caderno.", true);
-                } else if let Some(catalog) = &self.catalog {
-                    match CatalogScreen::new(catalog, self.notebook_path()) {
-                        Ok(screen) => self.notebooks = Some(screen),
-                        Err(error) => self.notice(error.to_string(), true),
-                    }
-                }
             }
             KeyCode::Char('/') => {
                 self.refresh_sidebar();
                 self.prompt = Some(Prompt::Search);
                 self.input.clear();
             }
-            KeyCode::Char('s') => {
-                if let Some(catalog) = &self.catalog {
-                    match ScopeScreen::new(catalog) {
-                        Ok(screen) => self.scope_screen = Some(screen),
-                        Err(error) => self.notice(error.to_string(), true),
-                    }
-                }
-            }
+            KeyCode::Char('s') => self.open_scope(),
             KeyCode::Char('i') => {
                 if self.view == View::Library {
                     self.focus_library(LibraryFocus::Documents);

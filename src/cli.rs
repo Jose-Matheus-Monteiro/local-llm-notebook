@@ -23,6 +23,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Desinstala o aplicativo e os dados gerenciados, preservando os arquivos originais.
+    #[cfg(unix)]
+    Uninstall {
+        /// Lista o que seria removido sem fazer alterações.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Atualiza para a última versão estável publicada.
     Update {
         /// Verifica se há uma versão mais recente, sem instalar.
@@ -107,6 +114,14 @@ pub fn run() -> Result<bool> {
         Notebook::new(db)
     };
     match command {
+        #[cfg(unix)]
+        Command::Uninstall { dry_run } => {
+            ensure!(
+                manage_catalog,
+                "Desinstale sem --db. Bancos externos são preservados."
+            );
+            crate::uninstall::run(dry_run, interactive)?;
+        }
         Command::Update { check } => update::run(check)?,
         Command::Mcp => mcp::run(notebook()?, manage_catalog)?,
         Command::Start => {

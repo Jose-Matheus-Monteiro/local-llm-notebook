@@ -67,7 +67,18 @@ No Linux, você também pode copiar esse binário para `~/.local/bin` com `insta
 
 </details>
 
-### Atualizar o aplicativo
+### Desinstalar
+
+Feche o painel e os clientes MCP. Para revisar os caminhos e depois confirmar a desinstalação:
+
+```bash
+local-llm-notebook uninstall --dry-run
+local-llm-notebook uninstall
+```
+
+Digite `DESINSTALAR` quando o comando pedir confirmação. Ele remove o executável instalado, os bancos SQLite gerenciados, as preferências de busca e aparência, os registros locais de sessão, o Whisper e o modelo reconhecidos da instalação, além do bloco de PATH que o instalador adicionou. Bancos indicados por `--db` fora da pasta gerenciada, documentos originais, modelos personalizados e pacotes compartilhados do sistema são preservados. Remova a entrada do MCP na configuração do cliente que você usou.
+
+## Atualizar o aplicativo
 
 O painel mostra a versão instalada no cabeçalho e verifica novas versões ao abrir. Se encontrar uma publicação mais recente, exibe **Sim** e **Não**. **Não** vem selecionado. Escolha **Sim** para instalar e reabrir o painel com a nova versão. Se a verificação falhar, o painel abre normalmente e a busca local continua disponível.
 
@@ -127,7 +138,13 @@ local-llm-notebook search "prazo de reembolso"
 local-llm-notebook start
 ```
 
-O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para focar os agentes conectados. Na Biblioteca, **Tab** e **Shift+Tab** alternam entre Cadernos, Documentos e Agentes MCP. O título com **`*`** indica qual painel recebe as setas. Use **PgUp/PgDn** para rolar a prévia ou a lista de sessões e **`q`** para sair. Na Busca, **Tab** volta à Biblioteca.
+O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para focar os agentes conectados. **Tab** percorre **Caderno**, **Documentos** e **Agentes MCP** na Biblioteca, passa por **Busca**, **Notebooks**, **Configurações** e **Banco de dados**, e volta à Biblioteca. As abas abrem ao navegar com **Tab**. Use **`l`** para **Biblioteca**, **`p`** para **Busca**, **`b`** para **Notebooks**, **`c`** para **Configurações** e **`m`** para **Banco de dados**. Na Busca, **`/`** abre o campo da consulta. **Shift+Tab** percorre o mesmo ciclo no sentido inverso. O título com **`*`** indica qual painel recebe as setas. Use **PgUp/PgDn** para rolar os detalhes, a prévia ou a lista de sessões e **`q`** para sair.
+
+A aba **Banco de dados** mostra o índice ativo, a quantidade de documentos e trechos, as páginas do SQLite e os tamanhos do banco e dos arquivos auxiliares. Use **`r`** para atualizar as estatísticas e **↑/↓** ou **PgUp/PgDn** para rolar.
+
+O indicador **Disco ocupado** soma o executável em uso, a pasta de dados do aplicativo com os índices e modelos, modelos configurados fora dela e os arquivos locais indexados. Um mesmo arquivo indexado em dois cadernos entra uma vez. Importações por URL ocupam espaço nos índices. Com `--db`, a medição usa as fontes do banco indicado e os arquivos do aplicativo. Dependências compartilhadas do sistema e arquivos de desenvolvimento ficam fora do total. No Unix, a medição usa os blocos alocados para os arquivos.
+
+No Linux, a RAM exibida é a memória residente do próprio painel. Servidores MCP e ferramentas de OCR e transcrição executam em processos separados.
 
 O rato mascote, desenhado com pontos, corre da esquerda para a direita durante os 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_LLM_NOTEBOOK_NO_ANIMATION=1 local-llm-notebook start` para ver a abertura com o mascote parado.
 
@@ -145,7 +162,7 @@ O caderno marcado como **ativo** recebe as importações do painel. Os comandos 
 
 ### Escopo da busca
 
-Por padrão, a busca do painel, da CLI e do MCP consulta **Todos os cadernos**. No painel, pressione **`s`**, selecione **Todos os cadernos** ou um caderno e pressione **Enter** para salvar. O escopo aparece no cabeçalho e vale para as próximas consultas, inclusive em uma sessão MCP já em execução. A busca informa o caderno de origem de cada trecho.
+Por padrão, a busca do painel, da CLI e do MCP consulta **Todos os cadernos**. No painel, pressione **`c`** para abrir **Configurações**, selecione **Escopo da busca** e pressione **Enter**. Escolha **Todos os cadernos** ou um caderno específico e pressione **Enter** para salvar. O atalho **`s`** na Biblioteca ou na Busca também abre esse seletor. O escopo aparece no cabeçalho e vale para as próximas consultas, inclusive em uma sessão MCP já em execução. A busca informa o caderno de origem de cada trecho.
 
 ```bash
 local-llm-notebook scope show
@@ -202,7 +219,9 @@ Documentos e imagens aceitam até **32 MiB**. Áudio e vídeo aceitam até **2 G
 
 ### Ajustes de indexação local
 
-Pressione **`c`** no painel para abrir **Configurações**. Use **↑/↓** para selecionar um ajuste e **PgUp/PgDn** para rolar a explicação. Pressione **Enter** para editar ou alternar, **`s`** para salvar e **Esc** para voltar. Durante a edição, **Ctrl+U** limpa o campo. As preferências ficam no SQLite do caderno e valem também para `ingest` com o mesmo banco. Use `--db` para manter ajustes diferentes em cadernos separados.
+Em **Configurações → Tema**, pressione **Enter** para alternar entre **Claro** e **Escuro**. A escolha vale para todos os cadernos e é salva na hora. O padrão é **Escuro**. Com `NO_COLOR` ou `TERM=dumb`, o painel usa as cores do terminal.
+
+Pressione **`c`** no painel para abrir **Configurações**. Use **↑/↓** para selecionar um ajuste e **PgUp/PgDn** para rolar a explicação. Nos ajustes de indexação, pressione **Enter** para editar ou alternar, **`s`** para salvar e **Esc** para voltar. Durante a edição, **Ctrl+U** limpa o campo. As preferências de indexação ficam no SQLite do caderno e valem também para `ingest` com o mesmo banco. Use `--db` para manter ajustes diferentes em cadernos separados.
 
 | Ajuste | Padrão | Efeito e arquivos a reindexar |
 | --- | --- | --- |

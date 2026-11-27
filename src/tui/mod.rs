@@ -1,8 +1,11 @@
 mod agent_panel;
 mod animation;
+mod background;
 mod catalog;
+mod database;
 mod import;
 mod panels;
+mod resources;
 mod search_scope;
 mod settings;
 mod sidebar;
@@ -11,6 +14,7 @@ mod theme;
 mod update_prompt;
 mod view;
 
+use crate::platform::appearance::ColorTheme;
 use crate::store::Notebook;
 use crate::terminal::indexing::REFRESH_INTERVAL;
 use crate::terminal::mascot;
@@ -28,6 +32,10 @@ use view::draw;
 
 pub fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
     let mut app = App::new(notebook, manage_catalog)?;
+    match ColorTheme::load() {
+        Ok(theme) => app.color_theme = theme,
+        Err(error) => app.notice(format!("Aparência · {error:#}"), true),
+    }
     let mut opening = true;
     loop {
         let Some(release) = run_panel(&mut app, opening)? else {
@@ -68,8 +76,11 @@ fn restart_panel(executable: &Path) -> Result<()> {
 
 fn run_panel(app: &mut App, opening: bool) -> Result<Option<Release>> {
     let mut terminal = ratatui::try_init()?;
+    let mut background =
+        background::TerminalBackground::capture(Theme::create(app.color_theme).background);
     let paste_enabled = execute!(std::io::stdout(), EnableBracketedPaste).is_ok();
-    let result = run_loop(&mut terminal, app, opening);
+    let result = run_loop(&mut terminal, app, opening, &mut background);
+    drop(background);
     if paste_enabled {
         let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     }
@@ -83,20 +94,26 @@ fn run_loop(
     terminal: &mut DefaultTerminal,
     app: &mut App,
     opening: bool,
+    background: &mut background::TerminalBackground,
 ) -> Result<Option<Release>> {
-    let theme = Theme::create();
     let motion = mascot::motion_enabled();
     let opening_started = Instant::now();
     let mut check = opening.then(|| StartupCheck::start().ok()).flatten();
     let mut pending = None;
     let mut update_prompt = None;
     let mut next_agent_refresh = Instant::now();
+    let mut resources = resources::Resources::new();
     loop {
         app.check_import();
+        resources.refresh(app);
+        if let Some(database) = &mut app.database {
+            database.poll();
+        }
         let viewing_agents = app.view == View::Library
             && app.notebooks.is_none()
             && app.settings.is_none()
             && app.scope_screen.is_none()
+            && !app.database_open
             && !app.import.as_ref().is_some_and(|screen| screen.visible);
         if viewing_agents && Instant::now() >= next_agent_refresh {
             app.agent_panel.refresh();
@@ -120,11 +137,13 @@ fn run_loop(
                 update_prompt = pending.take().map(UpdatePrompt::new);
             }
         }
+        let theme = Theme::create(app.color_theme);
+        background.apply(theme.background);
         terminal.draw(|frame| {
             if let Some(elapsed) = opening_frame {
                 animation::draw_opening(frame, &theme, elapsed, motion);
             } else {
-                draw(frame, app, &theme);
+                draw(frame, app, &theme, &resources);
                 if let Some(prompt) = &update_prompt {
                     prompt.draw(frame, &theme);
                 }
@@ -146,6 +165,11 @@ fn run_loop(
                 .then_some(REFRESH_INTERVAL),
             viewing_agents.then(|| next_agent_refresh.saturating_duration_since(now)),
             check.is_some().then_some(REFRESH_INTERVAL),
+            app.database
+                .as_ref()
+                .filter(|_| app.database_open)
+                .and_then(database::DatabaseScreen::refresh_interval),
+            Some(resources.wait(now)),
         ]
         .into_iter()
         .flatten()

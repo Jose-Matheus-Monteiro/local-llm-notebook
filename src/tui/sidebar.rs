@@ -1,4 +1,4 @@
-use super::catalog::notebook_info;
+use super::catalog::notebook_details;
 use super::theme::Theme;
 use crate::store::NotebookRecord;
 use crate::terminal::one_line;
@@ -120,7 +120,7 @@ pub(super) fn draw_sidebar(
     });
     let color = if focused { theme.purple } else { theme.mint };
     let focus = if focused { "* " } else { "" };
-    let title = format!(" {focus}Cadernos · {} ", sidebar.records.len());
+    let title = format!(" {focus}Caderno ");
     let widget = List::new(items)
         .block(theme.panel(Span::styled(title, theme.bold(color))))
         .highlight_symbol(if focused { "▸ " } else { "" })
@@ -138,14 +138,9 @@ pub(super) fn draw_sidebar(
         return;
     }
     if let Some(record) = sidebar.selected() {
-        let title = if Some(record.notebook.path()) == active {
-            " Caderno ativo "
-        } else {
-            " Caderno em foco "
-        };
-        let block = theme.panel(Span::styled(title, theme.bold(color)));
+        let block = theme.panel(Span::styled(" Detalhes ", theme.bold(color)));
         let inner = block.inner(details);
-        let content = Paragraph::new(notebook_info(record, theme)).wrap(Wrap { trim: true });
+        let content = Paragraph::new(notebook_details(record, theme)).wrap(Wrap { trim: true });
         sidebar.detail_height = inner.height;
         if inner.width > 0 {
             let limit = content

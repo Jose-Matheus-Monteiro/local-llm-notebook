@@ -8,6 +8,8 @@ mod settings;
 mod store;
 mod terminal;
 mod tui;
+#[cfg(unix)]
+mod uninstall;
 mod update;
 mod visual;
 

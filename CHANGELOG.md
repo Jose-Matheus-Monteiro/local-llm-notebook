@@ -4,6 +4,31 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.4.0 — 2026-11-27
+
+### Adicionado
+
+- Temas **Claro** e **Escuro** em **Configurações**, com aplicação imediata e preferência salva para todas as sessões do painel.
+- Comando `uninstall` com prévia `--dry-run` para remover o executável, os índices gerenciados e os recursos instalados pelo aplicativo, preservando os arquivos originais.
+- Aba **Banco de dados** com contagem de documentos e trechos, páginas SQLite e tamanho do índice e dos arquivos auxiliares. A leitura do índice roda em segundo plano.
+- O cabeçalho mostra a RAM residente do painel no Linux e o espaço ocupado pelo aplicativo, pelos índices e pelos arquivos locais indexados.
+- Atalhos **l** para **Biblioteca**, **p** para **Busca** e **m** para **Banco de dados**, indicados no menu superior.
+
+### Alterado
+
+- O tema **Escuro** usa fundo quase preto, painéis em azul-marinho e destaques em azul.
+- Configurações ganhou a opção **Escopo da busca** para escolher todos os cadernos ou um caderno específico. Os painéis de cadernos na Biblioteca agora se chamam **Caderno** e **Detalhes**.
+- O painel **Detalhes** da Biblioteca mostra as datas e o objetivo do caderno. O nome aparece na lista **Caderno**.
+- O cabeçalho do painel destaca a versão e o escopo da busca na mesma linha quando há espaço. O caderno ativo fica indicado na Biblioteca.
+- Uma linha em branco separa o cabeçalho das abas **Biblioteca** e **Busca**.
+- **Notebooks** e **Configurações** abrem diretamente como abas do menu superior. O cabeçalho permanece visível, e os atalhos **b** e **c** aparecem no próprio menu.
+
+### Corrigido
+
+- No GNOME Terminal, a margem da janela acompanha o fundo do painel quando o terminal informa a cor original, que é restaurada ao sair.
+- Os atalhos do rodapé ficam na última linha útil do terminal.
+- **Tab** e **Shift+Tab** percorrem os painéis da Biblioteca e a aba **Busca** em um único ciclo.
+
 ## 0.3.0 — 2026-11-27
 
 ### Adicionado
