@@ -23,12 +23,12 @@ pub(crate) struct ImportJob {
 }
 
 impl ImportJob {
-    pub(crate) fn start(notebook: Notebook, paths: Vec<ImportSource>) -> Self {
+    pub(crate) fn start(notebook: Notebook, paths: Vec<ImportSource>, force: bool) -> Self {
         let updates = Arc::new(Mutex::new(ImportUpdates::default()));
         let worker_updates = Arc::clone(&updates);
         let (sender, finished) = mpsc::channel();
         std::thread::spawn(move || {
-            notebook.import(&paths, |update| {
+            notebook.import(&paths, force, |update| {
                 let mut updates = worker_updates.lock().unwrap();
                 match update {
                     ImportUpdate::Progress(progress) => updates.progress = progress,
@@ -49,14 +49,18 @@ impl ImportJob {
     }
 }
 
-pub(crate) fn run_cli(notebook: Notebook, paths: Vec<ImportSource>) -> Result<ImportReport> {
+pub(crate) fn run_cli(
+    notebook: Notebook,
+    paths: Vec<ImportSource>,
+    force: bool,
+) -> Result<ImportReport> {
     let stderr = io::stderr();
     let mut report = ImportReport::default();
     if !io::stdout().is_terminal()
         || !stderr.is_terminal()
         || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
     {
-        notebook.import(&paths, |update| {
+        notebook.import(&paths, force, |update| {
             if let ImportUpdate::Entry(entry) = update {
                 report.add(entry);
             }
@@ -64,7 +68,7 @@ pub(crate) fn run_cli(notebook: Notebook, paths: Vec<ImportSource>) -> Result<Im
         return Ok(report);
     }
 
-    let job = ImportJob::start(notebook, paths);
+    let job = ImportJob::start(notebook, paths, force);
     let mut completion = job.finished.recv_timeout(REFRESH_INTERVAL);
     let mut previous = None;
     let mut output = stderr.lock();

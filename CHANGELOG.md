@@ -4,6 +4,19 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.6.0 — 2026-11-27
+
+### Adicionado
+
+- Cadastro e sincronização incremental de pastas por caderno, com data do último processamento.
+- Filtros de caderno, formato e data, e citações que podem ser copiadas no painel ou impressas na CLI.
+- Busca híbrida opcional com BM25 e vetores de um modelo multilíngue local.
+- Backup e restauração portátil de cadernos em ZIP, com inclusão opcional de cópias dos arquivos locais.
+
+### Segurança
+
+- A lista de cadernos liberados por processo MCP limita a listagem, a busca e as prévias junto ao escopo salvo.
+
 ## 0.5.0 — 2026-11-27
 
 ### Adicionado

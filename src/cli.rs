@@ -1,9 +1,9 @@
-use crate::model::{DEFAULT_LIMIT, ImportOutcome, ImportSource, MAX_RESULTS};
+use crate::model::{DEFAULT_LIMIT, ImportOutcome, ImportReport, ImportSource, MAX_RESULTS};
 use crate::platform::files::{default_db, input_path};
 use crate::terminal::{file_label, heading, indexing, one_line, readable, styled};
 use crate::{
     agents, mcp,
-    store::{Catalog, Notebook},
+    store::{Catalog, Notebook, SearchFilter, export_notebook, restore_notebook},
     tui, update,
 };
 use anyhow::{Result, ensure};
@@ -50,10 +50,20 @@ enum Command {
         #[command(subcommand)]
         command: ScopeCommand,
     },
+    /// Cadastra e sincroniza pastas de um caderno.
+    Folder {
+        #[arg(long)]
+        notebook: Option<String>,
+        #[command(subcommand)]
+        action: FolderCommand,
+    },
     /// Indexa arquivos, pastas recursivamente ou links públicos.
     Ingest {
         #[arg(required = true, value_name = "CAMINHO_OU_URL")]
         paths: Vec<PathBuf>,
+        /// Reprocessa também os arquivos inalterados da pasta.
+        #[arg(long)]
+        force: bool,
     },
     /// Lista os documentos do caderno.
     List,
@@ -62,7 +72,29 @@ enum Command {
         #[arg(value_name = "CAMINHO_OU_URL")]
         path: PathBuf,
     },
-    /// Busca trechos por palavras-chave.
+    /// Exporta um caderno para um ZIP portátil.
+    Backup {
+        path: PathBuf,
+        #[arg(long)]
+        notebook: Option<String>,
+        #[arg(long)]
+        include_files: bool,
+    },
+    /// Restaura um ZIP como um novo caderno.
+    Restore {
+        path: PathBuf,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        files_dir: Option<PathBuf>,
+    },
+    /// Cria vetores locais para a busca híbrida.
+    Embed {
+        /// Nome ou ID de caderno.
+        #[arg(long)]
+        notebook: Option<String>,
+    },
+    /// Busca trechos por palavras-chave ou com o modelo local.
     Search {
         #[arg(value_name = "TEXTO")]
         query: String,
@@ -75,9 +107,43 @@ enum Command {
         /// Restringe esta busca a um caderno permitido pelo escopo atual.
         #[arg(long, value_name = "NOME_OU_ID")]
         notebook: Option<String>,
+        /// Formato ou categoria (pdf, docx, text, image, audio, video, web).
+        #[arg(long)]
+        format: Option<String>,
+        /// Data mínima inclusiva (YYYY-MM-DD, UTC).
+        #[arg(long)]
+        after: Option<String>,
+        /// Data máxima exclusiva (YYYY-MM-DD, UTC).
+        #[arg(long)]
+        before: Option<String>,
+        /// Imprime somente as referências.
+        #[arg(long, conflicts_with = "json")]
+        cite: bool,
+        /// Combina BM25 e vetores de um modelo local.
+        #[arg(long)]
+        hybrid: bool,
     },
     /// Executa o MCP via entrada e saída padrão.
-    Mcp,
+    Mcp {
+        /// Autoriza um ID de caderno neste cliente MCP. Repita para outros IDs.
+        #[arg(long, value_name = "ID")]
+        allow_notebook: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum FolderCommand {
+    Add {
+        path: PathBuf,
+    },
+    Remove {
+        path: PathBuf,
+    },
+    List,
+    Sync {
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -123,7 +189,7 @@ pub fn run() -> Result<bool> {
             crate::uninstall::run(dry_run, interactive)?;
         }
         Command::Update { check } => update::run(check)?,
-        Command::Mcp => mcp::run(notebook()?, manage_catalog)?,
+        Command::Mcp { allow_notebook } => mcp::run(notebook()?, manage_catalog, allow_notebook)?,
         Command::Start => {
             ensure!(interactive, "A interface interativa precisa de um terminal");
             tui::run(notebook()?, manage_catalog)?;
@@ -149,34 +215,55 @@ pub fn run() -> Result<bool> {
                 }
             }
         }
-        Command::Ingest { paths } => {
+        Command::Folder {
+            notebook: selector,
+            action,
+        } => {
+            let mut index = notebook()?;
+            if let Some(selector) = selector {
+                ensure!(manage_catalog, "Use --notebook sem --db.");
+                index = Catalog::discover(index)?
+                    .select_notebook(&selector)?
+                    .notebook;
+            }
+            match action {
+                FolderCommand::Add { path } => index.add_folder(&input_path(path))?,
+                FolderCommand::Remove { path } => index.remove_folder(&input_path(path))?,
+                FolderCommand::List => {
+                    for folder in index.folders()? {
+                        println!(
+                            "{} · {}",
+                            one_line(&folder.path),
+                            folder
+                                .last_sync
+                                .as_deref()
+                                .unwrap_or("Ainda não sincronizada")
+                        );
+                    }
+                }
+                FolderCommand::Sync { force } => {
+                    let sources: Vec<_> = index
+                        .folders()?
+                        .into_iter()
+                        .map(|folder| ImportSource::Local(folder.path.into()))
+                        .collect();
+                    ensure!(!sources.is_empty(), "Cadastre uma pasta com folder add.");
+                    return Ok(print_import(indexing::run_cli(index, sources, force)?));
+                }
+            }
+        }
+        Command::Ingest { paths, force } => {
             heading("INDEXAÇÃO");
             let sources = paths
                 .into_iter()
                 .map(input_path)
                 .map(ImportSource::from)
                 .collect();
-            let report = indexing::run_cli(notebook()?, sources)?;
-            for item in &report.entries {
-                if let ImportOutcome::Indexed(ref stats) = item.outcome {
-                    println!(
-                        "{}  {}  {}",
-                        styled("✓", "1;92"),
-                        one_line(&item.path),
-                        styled(&format!("{} trechos", stats.chunks), "90")
-                    );
-                }
-            }
-            for item in &report.entries {
-                if let ImportOutcome::Failed(ref error) = item.outcome {
-                    eprintln!("×  {}: {}", one_line(&item.path), one_line(error));
-                }
-            }
-            println!(
-                "\n{} documento(s) indexado(s) · {} removido(s) do índice · {} falha(s)",
-                report.indexed, report.removed, report.failed
-            );
-            return Ok(report.failed == 0);
+            return Ok(print_import(indexing::run_cli(
+                notebook()?,
+                sources,
+                force,
+            )?));
         }
         Command::List => {
             let documents = notebook()?.list()?;
@@ -229,22 +316,83 @@ pub fn run() -> Result<bool> {
                 }
             }
         }
+        Command::Backup {
+            path,
+            notebook: selector,
+            include_files,
+        } => {
+            ensure!(
+                manage_catalog,
+                "Use backup sem --db e selecione o caderno por --notebook."
+            );
+            let record = Catalog::discover(notebook()?)?
+                .select_notebook(selector.as_deref().unwrap_or("principal"))?;
+            export_notebook(&record, &input_path(path), include_files)?;
+            println!("Backup criado.");
+        }
+        Command::Restore {
+            path,
+            name,
+            files_dir,
+        } => {
+            ensure!(manage_catalog, "Use restore sem --db.");
+            let catalog = Catalog::open(notebook()?)?;
+            let files_dir = files_dir.map(input_path);
+            let (record, files) = restore_notebook(
+                &catalog,
+                &input_path(path),
+                name.as_deref(),
+                files_dir.as_deref(),
+            )?;
+            println!("{} · {}", record.id(), one_line(&record.name));
+            if let Some(files) = files {
+                println!("Cópias em {}", one_line(&files.to_string_lossy()));
+            }
+        }
+        Command::Embed { notebook: selector } => {
+            let mut index = notebook()?;
+            if let Some(selector) = selector {
+                ensure!(manage_catalog, "Use --notebook sem --db.");
+                index = Catalog::discover(index)?
+                    .select_notebook(&selector)?
+                    .notebook;
+            }
+            println!("{} vetor(es) criado(s).", index.build_embeddings()?);
+        }
         Command::Search {
             query,
             limit,
             json,
             notebook: selector,
+            format,
+            after,
+            before,
+            cite,
+            hybrid,
         } => {
+            let filter = SearchFilter::new(format.as_deref(), after.as_deref(), before.as_deref())?
+                .with_hybrid(hybrid, &query, limit)?;
             let results = if manage_catalog {
-                Catalog::discover(notebook()?)?.search(&query, limit, selector.as_deref())?
+                Catalog::discover(notebook()?)?.search_filtered(
+                    &query,
+                    limit,
+                    selector.as_deref(),
+                    &filter,
+                )?
             } else {
                 ensure!(selector.is_none(), "Use --notebook sem --db.");
-                notebook()?.search(&query, limit)?
+                notebook()?.search_filtered(&query, limit, &filter)?
             };
             if json {
                 let mut stdout = io::stdout().lock();
                 serde_json::to_writer(&mut stdout, &results)?;
                 writeln!(stdout)?;
+                return Ok(true);
+            }
+            if cite {
+                for result in results.results {
+                    println!("{}", one_line(&result.citation));
+                }
                 return Ok(true);
             }
             heading("BUSCA");
@@ -271,4 +419,26 @@ pub fn run() -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+fn print_import(report: ImportReport) -> bool {
+    for item in &report.entries {
+        match &item.outcome {
+            ImportOutcome::Indexed(stats) => println!(
+                "{}  {}  {}",
+                styled("✓", "1;92"),
+                one_line(&item.path),
+                styled(&format!("{} trechos", stats.chunks), "90")
+            ),
+            ImportOutcome::Failed(error) => {
+                eprintln!("×  {}: {}", one_line(&item.path), one_line(error))
+            }
+            _ => (),
+        }
+    }
+    println!(
+        "\n{} documento(s) indexado(s) · {} sem alterações · {} removido(s) do índice · {} falha(s)",
+        report.indexed, report.unchanged, report.removed, report.failed
+    );
+    report.failed == 0
 }

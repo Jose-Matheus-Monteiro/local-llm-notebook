@@ -166,14 +166,19 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
             .saturating_sub(Line::from(label).width() as u16 + 2) as usize;
         let visible = app.input.chars().count().saturating_sub(input_room);
         let input: String = app.input.chars().skip(visible).collect();
-        frame.render_widget(
-            Line::from(vec![
-                Span::styled(label, theme.bold(theme.mint)),
-                Span::raw(one_line(&input)),
-                Span::styled("▏", theme.bold(theme.mint)),
-            ]),
-            status,
-        );
+        let input_line = Line::from(vec![
+            Span::styled(label, theme.bold(theme.mint)),
+            Span::raw(one_line(&input)),
+            Span::styled("▏", theme.bold(theme.mint)),
+        ]);
+        let mut prompt_lines = vec![input_line];
+        if matches!(prompt, Prompt::Search) {
+            prompt_lines.push(Line::styled(
+                "  format:pdf  after:2026-01-01  notebook:principal  mode:hybrid",
+                inactive,
+            ));
+        }
+        frame.render_widget(Paragraph::new(prompt_lines), status);
         draw_shortcuts(
             frame,
             shortcuts,
@@ -225,8 +230,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
         );
         let keys = match (app.view, app.library_focus) {
             (View::Search, _) => theme.tr(
-                "Tab próxima aba   / buscar   ↑↓ navegar   PgUp/PgDn ler",
-                "Tab next tab   / search   ↑↓ navigate   PgUp/PgDn scroll",
+                "Tab próxima aba   / buscar   x copiar citação   ↑↓ navegar",
+                "Tab next tab   / search   x copy citation   ↑↓ navigate",
             ),
             (View::Library, LibraryFocus::Notebooks) => theme.tr(
                 "Tab foco   ↑↓ selecionar   Enter abrir   PgUp/PgDn ler",
@@ -237,8 +242,8 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
                 "Tab search   ↑↓ sessions   PgUp/PgDn scroll   Esc documents",
             ),
             (View::Library, LibraryFocus::Documents) => theme.tr(
-                "Tab agentes   / buscar   i importar   d desindexar   q sair",
-                "Tab agents   / search   i import   d remove from index   q quit",
+                "Tab agentes   / buscar   i importar   y sincronizar   d desindexar   q sair",
+                "Tab agents   / search   i import   y sync folders   d remove from index   q quit",
             ),
         };
         draw_shortcuts(frame, shortcuts, keys, inactive);

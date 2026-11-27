@@ -35,6 +35,49 @@ fn opens_an_existing_python_index() {
     let sources = search(&db, "reembolso");
     assert_eq!(sources[0]["page"], 2);
     assert_eq!(sources[0]["path"], "/docs/manual.pdf");
+    assert_eq!(sources[0]["citation"], "/docs/manual.pdf · Página 2");
+}
+
+#[test]
+fn registered_folder_skips_unchanged_files_and_filters_current_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("index.sqlite3");
+    let folder = root.path().join("docs");
+    fs::create_dir(&folder).unwrap();
+    let text = folder.join("manual.txt");
+    let markdown = folder.join("policy.md");
+    fs::write(&text, "refund procedure").unwrap();
+    fs::write(&markdown, "refund policy").unwrap();
+    let added = run(&db, &["folder", "add", folder.to_str().unwrap()]);
+    assert!(added.status.success(), "{added:?}");
+    let first = run(&db, &["folder", "sync"]);
+    assert!(first.status.success(), "{first:?}");
+    let second = run(&db, &["folder", "sync"]);
+    assert!(second.status.success(), "{second:?}");
+    assert!(String::from_utf8_lossy(&second.stdout).contains("2 sem alterações"));
+
+    let filtered = run(
+        &db,
+        &[
+            "search",
+            "refund",
+            "--format",
+            "md",
+            "--after",
+            "1970-01-01",
+            "--limit",
+            "1",
+            "--json",
+        ],
+    );
+    assert!(filtered.status.success(), "{filtered:?}");
+    let results: Value = serde_json::from_slice(&filtered.stdout).unwrap();
+    assert_eq!(results["results"][0]["path"], markdown.to_str().unwrap());
+    fs::remove_file(&markdown).unwrap();
+    let third = run(&db, &["folder", "sync"]);
+    assert!(third.status.success(), "{third:?}");
+    assert!(String::from_utf8_lossy(&third.stdout).contains("1 removido"));
+    assert_eq!(search(&db, "refund").as_array().unwrap().len(), 1);
 }
 
 #[test]

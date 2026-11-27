@@ -1,13 +1,20 @@
+mod backup;
 mod catalog;
+mod filters;
+mod folders;
 mod import;
 mod query;
 mod scope;
+mod semantic;
 mod settings;
 mod statistics;
 mod storage;
 
 use anyhow::{Context, Result};
+pub use backup::{export_notebook, restore_notebook};
 pub use catalog::{Catalog, GOAL_LIMIT, NAME_LIMIT, NotebookRecord};
+pub use filters::SearchFilter;
+pub use folders::FolderSource;
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 pub use scope::{NotebookList, SearchScope};
 pub use statistics::IndexStatistics;
@@ -91,13 +98,20 @@ impl Notebook {
     }
 
     fn reader(&self) -> Result<Option<Connection>> {
+        let Some(connection) = self.read_connection()? else {
+            return Ok(None);
+        };
+        let exists = has_table(&connection, "chunks")?;
+        Ok(exists.then_some(connection))
+    }
+
+    fn read_connection(&self) -> Result<Option<Connection>> {
         if !self.path.try_exists()? {
             return Ok(None);
         }
         let connection = self.connect(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.execute_batch("BEGIN")?;
-        let exists = has_table(&connection, "chunks")?;
-        Ok(exists.then_some(connection))
+        Ok(Some(connection))
     }
 
     fn writer(&self) -> Result<Connection> {

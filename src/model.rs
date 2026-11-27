@@ -104,9 +104,14 @@ pub struct SearchResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_ms: Option<u64>,
     pub text: String,
+    pub citation: String,
 }
 
 impl SearchResult {
+    pub fn citation_in(&self, language: Language) -> String {
+        format!("{} · {}", self.path, self.location_in(language))
+    }
+
     pub fn location(&self) -> String {
         self.location_in(Language::Pt)
     }
@@ -156,6 +161,7 @@ pub struct ImportReport {
     pub indexed: usize,
     pub chunks: usize,
     pub removed: usize,
+    pub unchanged: usize,
     pub failed: usize,
 }
 
@@ -166,6 +172,7 @@ impl ImportReport {
                 self.indexed += 1;
                 self.chunks += stats.chunks;
             }
+            ImportOutcome::Unchanged => self.unchanged += 1,
             ImportOutcome::Removed => self.removed += 1,
             ImportOutcome::Failed(_) => self.failed += 1,
         }
@@ -180,6 +187,7 @@ pub struct ImportEntry {
 
 pub enum ImportOutcome {
     Indexed(IndexedStats),
+    Unchanged,
     Removed,
     Failed(String),
 }

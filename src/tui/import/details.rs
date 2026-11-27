@@ -5,6 +5,11 @@ use crate::terminal::{file_label, one_line};
 pub(super) fn describe(outcome: &ImportOutcome, language: Language) -> Vec<String> {
     match outcome {
         ImportOutcome::Indexed(stats) => indexed(stats, language),
+        ImportOutcome::Unchanged => vec![
+            language
+                .text("Arquivo sem alterações", "File unchanged")
+                .to_owned(),
+        ],
         ImportOutcome::Removed => vec![
             language
                 .text(

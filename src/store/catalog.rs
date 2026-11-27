@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -46,6 +47,7 @@ impl NotebookRecord {
 pub struct Catalog {
     primary: Notebook,
     directory: PathBuf,
+    pub(super) allowed: Option<BTreeSet<String>>,
 }
 
 impl Catalog {
@@ -63,7 +65,24 @@ impl Catalog {
             .parent()
             .context("Caminho inválido do caderno principal")?
             .join("notebooks");
-        Ok(Self { primary, directory })
+        Ok(Self {
+            primary,
+            directory,
+            allowed: None,
+        })
+    }
+
+    pub fn restrict(mut self, ids: Vec<String>) -> Result<Self> {
+        if !ids.is_empty() {
+            for id in &ids {
+                ensure!(
+                    id == "principal" || id.strip_prefix(PREFIX).is_some_and(valid_id),
+                    "ID de caderno inválido: {id}. Consulte scope list."
+                );
+            }
+            self.allowed = Some(ids.into_iter().collect());
+        }
+        Ok(self)
     }
 
     pub fn open(primary: Notebook) -> Result<Self> {
@@ -146,23 +165,40 @@ impl Catalog {
     }
 
     pub fn create(&self, name: &str, goal: &str) -> Result<NotebookRecord> {
+        self.create_with(name, goal, |_| Ok(()))
+    }
+
+    pub(super) fn create_with(
+        &self,
+        name: &str,
+        goal: &str,
+        populate: impl FnOnce(&Notebook) -> Result<()>,
+    ) -> Result<NotebookRecord> {
         validate_profile(name, goal)?;
         fs::create_dir_all(&self.directory)?;
-        // Publish the name only once the SQLite metadata has been committed.
         let file = tempfile::Builder::new()
-            .prefix(PREFIX)
+            .prefix(".stage-caderno-")
             .rand_bytes(ID_LENGTH)
             .suffix(SUFFIX)
             .tempfile_in(&self.directory)?;
-        let notebook = Notebook {
+        let staging = Notebook {
             path: file.path().to_owned(),
             managed: true,
         };
-        notebook.initialize(name, goal)?;
-        let record = notebook
+        let filename = staging
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(".stage-"))
+            .context("Nome temporário inválido")?;
+        let destination = self.directory.join(filename);
+        staging.initialize(name, goal)?;
+        populate(&staging)?;
+        let mut record = staging
             .record()?
             .context("Caderno recém-criado indisponível")?;
-        file.keep()?;
+        file.persist_noclobber(&destination)?;
+        record.notebook.path = destination;
         Ok(record)
     }
 }
@@ -273,7 +309,7 @@ impl Notebook {
         )?;
         ensure!(updated == 1, "Caderno indisponível.");
         transaction.execute_batch(
-            "DROP TABLE IF EXISTS chunks; DROP TABLE IF EXISTS notebook_index_settings;",
+            "DROP TABLE IF EXISTS chunks; DROP TABLE IF EXISTS notebook_index_settings; DROP TABLE IF EXISTS folder_sources; DROP TABLE IF EXISTS indexed_files; DROP TABLE IF EXISTS chunk_embeddings;",
         )?;
         transaction.commit()?;
         Ok(())

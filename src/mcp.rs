@@ -1,5 +1,5 @@
 use crate::model::{DEFAULT_LIMIT, SearchResults, timestamp};
-use crate::store::{Catalog, Notebook, NotebookList};
+use crate::store::{Catalog, Notebook, NotebookList, SearchFilter};
 use crate::visual;
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -61,6 +61,18 @@ struct SearchArgs {
     /// Nome ou ID de um caderno dentro do escopo atual. Omitir usa o escopo salvo.
     #[schemars(length(min = 1, max = 80))]
     notebook: Option<String>,
+    /// Formato ou categoria, como pdf, docx, text, image, audio, video ou web.
+    #[schemars(length(min = 1, max = 12))]
+    format: Option<String>,
+    /// Data mínima inclusiva YYYY-MM-DD em UTC.
+    #[schemars(length(min = 10, max = 10))]
+    after: Option<String>,
+    /// Data máxima exclusiva YYYY-MM-DD em UTC.
+    #[schemars(length(min = 10, max = 10))]
+    before: Option<String>,
+    /// Combina a busca lexical com vetores locais já preparados.
+    #[serde(default)]
+    hybrid: bool,
 }
 
 fn default_limit() -> u32 {
@@ -122,14 +134,20 @@ impl NotebookServer {
         })?;
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let filter = SearchFilter::new(
+                args.format.as_deref(),
+                args.after.as_deref(),
+                args.before.as_deref(),
+            )?
+            .with_hybrid(args.hybrid, &args.query, args.limit)?;
             if let Some(catalog) = catalog {
-                catalog.search(&args.query, args.limit, args.notebook.as_deref())
+                catalog.search_filtered(&args.query, args.limit, args.notebook.as_deref(), &filter)
             } else {
                 ensure!(
                     args.notebook.is_none(),
                     "Esta sessão usa um banco fixo por --db"
                 );
-                notebook.search(&args.query, args.limit)
+                notebook.search_filtered(&args.query, args.limit, &filter)
             }
         })
         .await
@@ -228,9 +246,17 @@ impl ServerHandler for NotebookServer {
 }
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
+pub async fn run(
+    notebook: Notebook,
+    manage_catalog: bool,
+    allow_notebook: Vec<String>,
+) -> Result<()> {
+    ensure!(
+        manage_catalog || allow_notebook.is_empty(),
+        "Use --allow-notebook sem --db."
+    );
     let catalog = manage_catalog
-        .then(|| Catalog::discover(notebook.clone()))
+        .then(|| Catalog::discover(notebook.clone())?.restrict(allow_notebook))
         .transpose()?;
     let service = NotebookServer {
         notebook,

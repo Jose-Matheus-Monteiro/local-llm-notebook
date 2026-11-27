@@ -1,5 +1,9 @@
 use super::catalog::{begin_index_write, touch_metadata};
-use super::{Notebook, SCHEMA};
+use super::{
+    Notebook, SCHEMA,
+    folders::{FileStamp, forget_file, index_settings_key, record_folder, save_file},
+    has_table,
+};
 use crate::ingest;
 use crate::model::{
     ImportEntry, ImportOutcome, ImportProgress, ImportSource, ImportUpdate, IndexedStats,
@@ -17,7 +21,12 @@ use std::time::Instant;
 use walkdir::{DirEntry, WalkDir};
 
 impl Notebook {
-    pub fn import(&self, inputs: &[ImportSource], mut update: impl FnMut(ImportUpdate)) {
+    pub fn import(
+        &self,
+        inputs: &[ImportSource],
+        force: bool,
+        mut update: impl FnMut(ImportUpdate),
+    ) {
         let settings = match self
             .index_settings()
             .and_then(IndexSettings::with_environment)
@@ -35,6 +44,19 @@ impl Notebook {
                 return;
             }
         };
+        let settings_key = match index_settings_key(&settings) {
+            Ok(key) => key,
+            Err(error) => {
+                for input in inputs {
+                    update(ImportUpdate::Entry(ImportEntry {
+                        path: input.label().into_owned(),
+                        outcome: ImportOutcome::Failed(error.to_string()),
+                    }));
+                }
+                return;
+            }
+        };
+        let mut explicit = HashSet::new();
         let mut seen = HashSet::new();
         let mut files = Vec::new();
         let mut roots = Vec::new();
@@ -66,6 +88,7 @@ impl Notebook {
                 }
             };
             if !path.is_dir() {
+                explicit.insert(path.clone());
                 let source = ImportSource::Local(path);
                 if seen.insert(source.clone()) {
                     files.push(source);
@@ -111,8 +134,10 @@ impl Notebook {
                 completed,
                 total,
             }));
-            let outcome = match self.ingest(&path, &settings) {
-                Ok(stats) => ImportOutcome::Indexed(stats),
+            let incremental =
+                matches!(&path, ImportSource::Local(path) if !force && !explicit.contains(path));
+            let outcome = match self.ingest(&path, &settings, &settings_key, incremental) {
+                Ok(outcome) => outcome,
                 Err(error) => ImportOutcome::Failed(format!("{error:#}")),
             };
             update(ImportUpdate::Entry(ImportEntry {
@@ -141,7 +166,22 @@ impl Notebook {
         }
     }
 
-    fn ingest(&self, target: &ImportSource, settings: &IndexSettings) -> Result<IndexedStats> {
+    fn ingest(
+        &self,
+        target: &ImportSource,
+        settings: &IndexSettings,
+        settings_key: &str,
+        incremental: bool,
+    ) -> Result<ImportOutcome> {
+        let stamp = if let ImportSource::Local(path) = target {
+            let stamp = FileStamp::read(path)?;
+            if incremental && self.unchanged(path, &stamp, settings_key)? {
+                return Ok(ImportOutcome::Unchanged);
+            }
+            Some(stamp)
+        } else {
+            None
+        };
         let started = Instant::now();
         let (source, filename, extraction, remote) = match target {
             ImportSource::Local(path) => {
@@ -193,12 +233,16 @@ impl Notebook {
             (bytes, Some(Box::new(origin)))
         } else if let ImportSource::Local(path) = target {
             let metadata = fs::metadata(path)?;
-            ensure!(metadata.is_file(), "O documento mudou durante a indexação");
+            ensure!(
+                stamp.as_ref() == Some(&FileStamp::read(path)?),
+                "O documento mudou durante a indexação"
+            );
             (metadata.len(), None)
         } else {
             unreachable!("o conteúdo de um link tem metadados");
         };
         transaction.execute(SCHEMA, [])?;
+        forget_embeddings(&transaction, source)?;
         let replaced = transaction.execute("DELETE FROM chunks WHERE path = ?", [source])? > 0;
         let mut count = 0;
         {
@@ -225,9 +269,10 @@ impl Notebook {
             }
         }
         ensure!(count > 0, "Nenhum trecho extraível");
+        save_file(&transaction, source, stamp.as_ref(), settings_key)?;
         touch_metadata(&transaction)?;
         transaction.commit()?;
-        Ok(IndexedStats {
+        Ok(ImportOutcome::Indexed(IndexedStats {
             chunks: count,
             chunk_size: settings.chunk_size,
             chunk_overlap: settings.chunk_overlap,
@@ -238,28 +283,27 @@ impl Notebook {
             used_placeholder: extraction.used_placeholder,
             web,
             method: extraction.method,
-        })
+        }))
     }
 
     fn prune_missing(&self, root: &Path) -> Result<Vec<String>> {
-        if self.reader()?.is_none() {
-            return Ok(Vec::new());
-        }
-        let mut connection = self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut connection = self.writer()?;
         let transaction = begin_index_write(&mut connection)?;
         ensure!(
             fs::metadata(root)?.is_dir(),
             "A pasta mudou durante a indexação"
         );
-        let paths = {
+        let paths = if has_table(&transaction, "chunks")? {
             let mut statement =
                 transaction.prepare("SELECT DISTINCT path FROM chunks ORDER BY path")?;
             statement
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
         };
         let mut removed = Vec::new();
-        {
+        if !paths.is_empty() {
             let mut delete = transaction.prepare("DELETE FROM chunks WHERE path = ?")?;
             for path in paths
                 .into_iter()
@@ -279,7 +323,12 @@ impl Notebook {
                         return Err(error).with_context(|| format!("Falha ao verificar {path}"));
                     }
                 };
-                if missing && delete.execute([&path])? > 0 {
+                if missing {
+                    forget_embeddings(&transaction, &path)?;
+                    if delete.execute([&path])? == 0 {
+                        continue;
+                    }
+                    forget_file(&transaction, &path)?;
                     removed.push(path);
                 }
             }
@@ -291,6 +340,7 @@ impl Notebook {
         if !removed.is_empty() {
             touch_metadata(&transaction)?;
         }
+        record_folder(&transaction, root, true)?;
         transaction.commit()?;
         Ok(removed)
     }
@@ -321,8 +371,10 @@ impl Notebook {
     fn delete_indexed(&self, source: &str) -> Result<usize> {
         let mut connection = self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let transaction = begin_index_write(&mut connection)?;
+        forget_embeddings(&transaction, source)?;
         let count = transaction.execute("DELETE FROM chunks WHERE path = ?", [source])?;
         if count > 0 {
+            forget_file(&transaction, source)?;
             touch_metadata(&transaction)?;
         }
         transaction.commit()?;
@@ -339,4 +391,11 @@ fn visible(entry: &DirEntry) -> bool {
                     name.as_ref(),
                     "venv" | "node_modules" | "__pycache__" | "target"
                 )))
+}
+
+fn forget_embeddings(transaction: &rusqlite::Transaction<'_>, path: &str) -> Result<()> {
+    if has_table(transaction, "chunk_embeddings")? {
+        transaction.execute("DELETE FROM chunk_embeddings WHERE chunk_id IN (SELECT rowid FROM chunks WHERE path = ?)", [path])?;
+    }
+    Ok(())
 }

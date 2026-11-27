@@ -32,7 +32,7 @@ pub(in crate::tui) fn draw(
                     theme.language,
                     "  Origem · {}",
                     "  Source · {}",
-                    one_line(&import.source.label())
+                    one_line(&import.source)
                 ),
                 muted,
             ),
@@ -151,10 +151,11 @@ pub(in crate::tui) fn draw(
             Line::styled(
                 localized!(
                     theme.language,
-                    "  Falhas {} · Removidos {}",
-                    "  Errors {} · Removed {}",
+                    "  Falhas {} · Removidos {} · Sem mudanças {}",
+                    "  Errors {} · Removed {} · Unchanged {}",
                     report.failed,
-                    report.removed
+                    report.removed,
+                    report.unchanged
                 ),
                 muted,
             ),
@@ -227,6 +228,7 @@ fn draw_files(
     let items = entries.iter().skip(offset).take(capacity).map(|entry| {
         let (label, accent) = match entry.outcome {
             ImportOutcome::Indexed(_) => ("✓", theme.mint),
+            ImportOutcome::Unchanged => ("=", theme.muted),
             ImportOutcome::Removed => ("−", theme.purple),
             ImportOutcome::Failed(_) => ("×", theme.warning),
         };

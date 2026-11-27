@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct ImportScreen {
     pub(super) visible: bool,
-    source: ImportSource,
+    source: String,
     job: Option<ImportJob>,
     started: Instant,
     ended_after: Option<Duration>,
@@ -27,9 +27,18 @@ pub(super) struct ImportScreen {
 
 impl ImportScreen {
     pub(super) fn start(notebook: Notebook, source: ImportSource) -> Self {
+        let label = source.label().into_owned();
+        Self::start_sources(notebook, vec![source], label)
+    }
+
+    pub(super) fn start_sources(
+        notebook: Notebook,
+        paths: Vec<ImportSource>,
+        source: String,
+    ) -> Self {
         Self {
             visible: true,
-            job: Some(ImportJob::start(notebook, vec![source.clone()])),
+            job: Some(ImportJob::start(notebook, paths, false)),
             source,
             started: Instant::now(),
             ended_after: None,

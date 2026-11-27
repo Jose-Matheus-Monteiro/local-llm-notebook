@@ -46,7 +46,7 @@ impl Notebook {
     }
 }
 
-fn read_settings(connection: &Connection) -> Result<IndexSettings> {
+pub(super) fn read_settings(connection: &Connection) -> Result<IndexSettings> {
     let exists: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notebook_index_settings')",
         [],

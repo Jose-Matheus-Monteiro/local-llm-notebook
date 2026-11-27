@@ -11,6 +11,7 @@ mod agent_panel;
 mod animation;
 mod background;
 mod catalog;
+mod citation;
 mod database;
 mod import;
 mod panels;

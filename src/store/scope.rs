@@ -1,4 +1,4 @@
-use super::{Catalog, Notebook, NotebookRecord, query::search_expression};
+use super::{Catalog, Notebook, NotebookRecord, SearchFilter, query::search_expression};
 use crate::model::SearchResults;
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
@@ -77,9 +77,22 @@ impl Catalog {
     }
 
     fn scoped_records(&self, scope: &SearchScope) -> Result<Vec<NotebookRecord>> {
-        match scope {
-            SearchScope::All => self.list(),
-            SearchScope::Notebook(id) => Ok(self.record_by_id(id)?.into_iter().collect()),
+        match (scope, &self.allowed) {
+            (SearchScope::All, None) => self.list(),
+            (SearchScope::All, Some(allowed)) => {
+                let mut records = Vec::new();
+                for id in allowed {
+                    records.extend(self.record_by_id(id)?);
+                }
+                Ok(records)
+            }
+            (SearchScope::Notebook(id), allowed) => {
+                if allowed.as_ref().is_none_or(|allowed| allowed.contains(id)) {
+                    Ok(self.record_by_id(id)?.into_iter().collect())
+                } else {
+                    Ok(Vec::new())
+                }
+            }
         }
     }
 
@@ -93,8 +106,19 @@ impl Catalog {
                 name: record.name,
             })
             .collect();
+        let visible_scope = match &scope {
+            SearchScope::Notebook(id)
+                if self
+                    .allowed
+                    .as_ref()
+                    .is_some_and(|allowed| !allowed.contains(id)) =>
+            {
+                None
+            }
+            _ => Some(scope),
+        };
         Ok(NotebookList {
-            scope: Some(scope),
+            scope: visible_scope,
             notebooks,
         })
     }
@@ -108,14 +132,29 @@ impl Catalog {
         }
     }
 
+    pub fn select_notebook(&self, selector: &str) -> Result<NotebookRecord> {
+        Ok(find_notebook(&self.list()?, selector)?.clone())
+    }
+
+    #[cfg(test)]
     pub fn search(&self, query: &str, limit: u32, selector: Option<&str>) -> Result<SearchResults> {
+        self.search_filtered(query, limit, selector, &SearchFilter::default())
+    }
+
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        limit: u32,
+        selector: Option<&str>,
+        filter: &SearchFilter,
+    ) -> Result<SearchResults> {
         let expression = search_expression(query, limit)?;
         let mut matches = Vec::new();
         for record in self.search_records(selector)? {
             let id = record.id().to_owned();
             for (rank, (score, mut result)) in record
                 .notebook
-                .ranked_search(&expression, limit)?
+                .ranked_search(&expression, limit, filter)?
                 .into_iter()
                 .enumerate()
             {
@@ -176,6 +215,44 @@ mod tests {
     use crate::model::ImportSource;
 
     #[test]
+    fn launch_allowlist_is_applied_to_discovery_search_and_previews() {
+        let root = tempfile::tempdir().unwrap();
+        let notebook = Notebook::new(root.path().join("index.sqlite3")).unwrap();
+        let catalog = Catalog::open(notebook.clone()).unwrap();
+        let private = catalog.create("Privado", "").unwrap();
+        let file = root.path().join("private.txt");
+        std::fs::write(&file, "conteúdo restrito").unwrap();
+        private
+            .notebook
+            .import(&[ImportSource::Local(file.clone())], false, |_| ());
+        let limited = Catalog::discover(notebook)
+            .unwrap()
+            .restrict(vec!["principal".to_owned()])
+            .unwrap();
+        assert_eq!(
+            limited.available_notebooks().unwrap().notebooks[0].id,
+            "principal"
+        );
+        assert!(
+            limited
+                .search("restrito", 5, None)
+                .unwrap()
+                .results
+                .is_empty()
+        );
+        assert!(
+            limited
+                .visual_notebook(file.to_str().unwrap(), Some(private.id()))
+                .is_err()
+        );
+        catalog
+            .save_search_scope(&SearchScope::Notebook(private.id().to_owned()))
+            .unwrap();
+        let hidden_scope = limited.available_notebooks().unwrap();
+        assert!(hidden_scope.scope.is_none() && hidden_scope.notebooks.is_empty());
+    }
+
+    #[test]
     fn search_scope_is_shared_and_a_deleted_selection_does_not_broaden_it() {
         let temporary = tempfile::tempdir().unwrap();
         let principal = Notebook::new(temporary.path().join("index.sqlite3")).unwrap();
@@ -187,7 +264,7 @@ mod tests {
         ] {
             let file = temporary.path().join(name);
             std::fs::write(&file, "Manual de rastreabilidade").unwrap();
-            book.import(&[ImportSource::Local(file)], |_| ());
+            book.import(&[ImportSource::Local(file)], false, |_| ());
         }
         let all = catalog.search("rastreabilidade", 5, None).unwrap().results;
         assert_eq!(all.len(), 2);

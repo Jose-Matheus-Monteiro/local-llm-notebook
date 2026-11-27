@@ -1,6 +1,6 @@
 use super::resources::size;
 use super::theme::Theme;
-use crate::store::{IndexStatistics, Notebook};
+use crate::store::{FolderSource, IndexStatistics, Notebook};
 use crate::terminal::one_line;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -10,10 +10,12 @@ use ratatui::widgets::{Paragraph, Wrap};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
+type Snapshot = anyhow::Result<(IndexStatistics, Vec<FolderSource>)>;
+
 pub(super) struct DatabaseScreen {
     notebook: Notebook,
-    pending: Option<Receiver<anyhow::Result<IndexStatistics>>>,
-    snapshot: Option<anyhow::Result<IndexStatistics>>,
+    pending: Option<Receiver<Snapshot>>,
+    snapshot: Option<Snapshot>,
     scroll: u16,
     page_height: u16,
 }
@@ -38,7 +40,11 @@ impl DatabaseScreen {
         let notebook = self.notebook.clone();
         let (sender, receiver) = mpsc::channel();
         match std::thread::Builder::new().spawn(move || {
-            let _ = sender.send(notebook.statistics());
+            let _ = sender.send(
+                notebook
+                    .statistics()
+                    .and_then(|stats| Ok((stats, notebook.folders()?))),
+            );
         }) {
             Ok(_) => self.pending = Some(receiver),
             Err(error) => {
@@ -90,7 +96,7 @@ impl DatabaseScreen {
             Line::default(),
         ];
         match self.snapshot.as_ref() {
-            Some(Ok(index)) => {
+            Some(Ok((index, folders))) => {
                 rows.extend([
                     metric(theme.tr("Documentos", "Documents"), index.documents, theme),
                     metric(
@@ -125,6 +131,20 @@ impl DatabaseScreen {
                         theme,
                     ),
                 ]);
+                if !folders.is_empty() {
+                    rows.push(Line::default());
+                    rows.push(Line::styled(
+                        theme.tr("Pastas cadastradas", "Registered folders"),
+                        theme.bold(theme.purple),
+                    ));
+                    for folder in folders {
+                        let date = folder
+                            .last_sync
+                            .as_deref()
+                            .unwrap_or(theme.tr("Sem sincronização", "Not synced"));
+                        rows.push(Line::from(format!("{} · {date}", one_line(&folder.path))));
+                    }
+                }
             }
             Some(Err(error)) => rows.push(Line::styled(
                 one_line(&format!("{error:#}")),

@@ -8,7 +8,7 @@ use super::sidebar::NotebookSidebar;
 use crate::model::{DEFAULT_LIMIT, ImportSource, IndexedDocument, SearchResult, SearchResults};
 use crate::platform::appearance::{ColorTheme, Language};
 use crate::platform::files::input_path;
-use crate::store::{Catalog, Notebook, NotebookRecord, SearchScope};
+use crate::store::{Catalog, Notebook, NotebookRecord, SearchFilter, SearchScope};
 use crate::terminal::one_line;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -319,16 +319,46 @@ impl App {
     }
 
     fn search(&self, query: &str) -> Result<SearchResults> {
+        let mut format = None;
+        let mut after = None;
+        let mut before = None;
+        let mut selector = None;
+        let mut hybrid = false;
+        let words: Vec<_> = query
+            .split_whitespace()
+            .filter(|word| {
+                let Some((key, value)) = word.split_once(':') else {
+                    return true;
+                };
+                if key == "mode" && value == "hybrid" {
+                    hybrid = true;
+                    return false;
+                }
+                let target = match key {
+                    "format" => &mut format,
+                    "after" => &mut after,
+                    "before" => &mut before,
+                    "notebook" => &mut selector,
+                    _ => return true,
+                };
+                *target = Some(value);
+                false
+            })
+            .collect();
+        let query = words.join(" ");
+        let filter =
+            SearchFilter::new(format, after, before)?.with_hybrid(hybrid, &query, DEFAULT_LIMIT)?;
         if let Some(catalog) = &self.catalog {
-            return catalog.search(query, DEFAULT_LIMIT, None);
+            return catalog.search_filtered(&query, DEFAULT_LIMIT, selector, &filter);
         }
+        anyhow::ensure!(selector.is_none(), "Use notebook: sem --db.");
         let active = self.active.as_ref().ok_or_else(|| {
             anyhow::anyhow!(
                 self.language
                     .text("Selecione um caderno", "Select a notebook")
             )
         })?;
-        active.search(query, DEFAULT_LIMIT)
+        active.search_filtered(&query, DEFAULT_LIMIT, &filter)
     }
 
     fn scope_key(&mut self, code: KeyCode) {
@@ -808,6 +838,54 @@ impl App {
                 self.input.clear();
             }
             KeyCode::Char('s') => self.open_scope(),
+            KeyCode::Char('x') if self.view == View::Search => {
+                if let Some(result) = self.results.get(self.selected) {
+                    let citation = result.citation_in(self.language);
+                    match super::citation::copy(&citation) {
+                        Ok(()) => self.notice(
+                            self.language.text(
+                                "Citação enviada ao clipboard.",
+                                "Citation sent to the clipboard.",
+                            ),
+                            false,
+                        ),
+                        Err(error) => self.notice(error.to_string(), true),
+                    }
+                }
+            }
+            KeyCode::Char('y') => {
+                if let Some(import) = &mut self.import
+                    && import.is_running()
+                {
+                    import.visible = true;
+                } else {
+                    let Some(active) = &self.active else {
+                        return false;
+                    };
+                    match active.folders() {
+                        Ok(folders) if !folders.is_empty() => {
+                            let sources = folders
+                                .into_iter()
+                                .map(|folder| ImportSource::Local(folder.path.into()))
+                                .collect();
+                            let label = self
+                                .language
+                                .text("Pastas cadastradas", "Registered folders");
+                            self.import = Some(ImportScreen::start_sources(
+                                active.clone(),
+                                sources,
+                                label.to_owned(),
+                            ));
+                        }
+                        Ok(_) => self.notice(
+                            self.language
+                                .text("Importe uma pasta primeiro.", "Import a folder first."),
+                            true,
+                        ),
+                        Err(error) => self.notice(error.to_string(), true),
+                    }
+                }
+            }
             KeyCode::Char('i') => {
                 if self.view == View::Library {
                     self.focus_library(LibraryFocus::Documents);
