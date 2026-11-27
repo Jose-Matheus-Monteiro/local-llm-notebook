@@ -1,0 +1,11 @@
+/.notebook/
+/target/
+/.aws/
+/.agents/
+/.codex/
+.env
+.env.*
+!.env.example
+*.sqlite3
+*.sqlite3-*
+__pycache__/

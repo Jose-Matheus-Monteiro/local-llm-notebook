@@ -1,0 +1,149 @@
+use crate::model::{DEFAULT_LIMIT, MAX_RESULTS};
+use crate::platform::files::{default_db, input_path};
+use crate::terminal::{file_label, heading, one_line, readable, styled};
+use crate::{mcp, store::Notebook, tui};
+use anyhow::{Result, ensure};
+use clap::{CommandFactory, Parser, Subcommand, builder::Styles, builder::styling::AnsiColor};
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(version, about, styles = help_style())]
+struct Cli {
+    /// Caminho do índice SQLite.
+    #[arg(long, global = true, value_name = "ARQUIVO")]
+    db: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Abre o painel interativo.
+    Ui,
+    /// Indexa arquivos ou pastas recursivamente.
+    Ingest {
+        #[arg(required = true, value_name = "CAMINHO")]
+        paths: Vec<PathBuf>,
+    },
+    /// Lista os documentos do caderno.
+    List,
+    /// Remove do índice as referências a um documento.
+    Remove {
+        #[arg(value_name = "ARQUIVO")]
+        path: PathBuf,
+    },
+    /// Busca trechos por palavras-chave.
+    Search {
+        #[arg(value_name = "TEXTO")]
+        query: String,
+        /// Número máximo de trechos.
+        #[arg(long, short, default_value_t = DEFAULT_LIMIT, value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_RESULTS)))]
+        limit: u32,
+        /// Emite somente JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Executa o MCP via entrada e saída padrão.
+    Mcp,
+}
+
+fn help_style() -> Styles {
+    Styles::styled()
+        .header(AnsiColor::Cyan.on_default().bold())
+        .usage(AnsiColor::Cyan.on_default().bold())
+        .literal(AnsiColor::Green.on_default())
+}
+
+pub fn run() -> Result<bool> {
+    let cli = Cli::parse();
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    if cli.command.is_none() && !interactive {
+        Cli::command().print_help()?;
+        return Ok(true);
+    }
+    let db = cli.db.map(input_path).map_or_else(default_db, Ok)?;
+    let notebook = Notebook::new(db)?;
+    match cli.command.unwrap_or(Command::Ui) {
+        Command::Mcp => mcp::run(notebook)?,
+        Command::Ui => {
+            ensure!(interactive, "A interface interativa precisa de um terminal");
+            tui::run(notebook)?;
+        }
+        Command::Ingest { paths } => {
+            heading("INDEXAÇÃO");
+            let paths = paths.into_iter().map(input_path).collect::<Vec<_>>();
+            let report = notebook.import(&paths);
+            for item in &report.documents {
+                println!(
+                    "{}  {}  {}",
+                    styled("✓", "1;92"),
+                    one_line(&item.path),
+                    styled(&format!("{} trechos", item.chunks), "90")
+                );
+            }
+            for error in &report.errors {
+                eprintln!("×  {}", one_line(error));
+            }
+            println!(
+                "\n{} documento(s) indexado(s) · {} removido(s) do índice · {} falha(s)",
+                report.documents.len(),
+                report.removed,
+                report.errors.len()
+            );
+            return Ok(report.errors.is_empty());
+        }
+        Command::List => {
+            let documents = notebook.list()?;
+            heading("BIBLIOTECA");
+            for item in &documents {
+                println!(
+                    "{}  {}",
+                    styled(&format!("{:>4} trechos", item.chunks), "96"),
+                    one_line(&item.path)
+                );
+            }
+            if documents.is_empty() {
+                println!("Nenhum documento indexado. Use local-notebook ingest CAMINHO.");
+            }
+        }
+        Command::Remove { path } => {
+            let count = notebook.remove(&input_path(path))?;
+            if count == 0 {
+                println!("Documento não encontrado no índice.");
+            } else {
+                println!(
+                    "{}  {count} trecho(s) retirado(s) do índice.",
+                    styled("✓", "1;92")
+                );
+            }
+        }
+        Command::Search { query, limit, json } => {
+            let results = notebook.search(&query, limit)?;
+            if json {
+                let mut stdout = io::stdout().lock();
+                serde_json::to_writer(&mut stdout, &results)?;
+                writeln!(stdout)?;
+                return Ok(true);
+            }
+            heading("BUSCA");
+            for (index, result) in results.results.iter().enumerate() {
+                let title = format!("{:02}  {}", index + 1, file_label(&result.path));
+                println!(
+                    "{}  {}",
+                    styled(&title, "1;96"),
+                    styled(&result.location(), "90")
+                );
+                println!("    {}", one_line(&result.path));
+                for line in readable(&result.text).lines() {
+                    println!("    {line}");
+                }
+                println!();
+            }
+            if results.results.is_empty() {
+                println!("Nenhum trecho encontrado.");
+            }
+        }
+    }
+    Ok(true)
+}

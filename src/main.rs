@@ -1,0 +1,23 @@
+mod cli;
+mod ingest;
+mod mcp;
+mod model;
+mod platform;
+mod store;
+mod terminal;
+mod tui;
+mod visual;
+
+use std::process::ExitCode;
+use terminal::one_line;
+
+fn main() -> ExitCode {
+    match cli::run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("Erro: {}", one_line(&format!("{error:#}")));
+            ExitCode::FAILURE
+        }
+    }
+}

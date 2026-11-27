@@ -1,0 +1,30 @@
+[package]
+name = "local-notebook"
+version = "0.1.0"
+edition = "2024"
+description = "Caderno local de documentos com busca SQLite e MCP via stdio"
+license = "MIT"
+readme = "README.md"
+exclude = [".notebook/", "*.sqlite3", "*.sqlite3-*", "__pycache__/"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+dirs = "6"
+ratatui = { version = "0.29", features = ["unstable-rendered-line-info"] }
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "schemars", "transport-io"] }
+roxmltree = "0.21"
+rusqlite = { version = "0.37", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+unicode-normalization = "0.1"
+walkdir = "2"
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }

@@ -1,0 +1,137 @@
+use schemars::JsonSchema;
+use serde::Serialize;
+use std::path::Path;
+
+pub const DEFAULT_LIMIT: u32 = 5;
+pub const MAX_RESULTS: u32 = 10;
+pub const MAX_QUERY_LENGTH: usize = 4000;
+pub const MAX_TEXT: u64 = 32 * 1024 * 1024;
+pub const MAX_IMAGE: u64 = 4 * 1024 * 1024;
+pub const MAX_MEDIA_MS: u64 = 4 * 60 * 60 * 1000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Pdf,
+    Docx,
+    Image,
+    Audio,
+    Video,
+}
+
+impl Kind {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        Some(
+            match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+                "txt" | "md" | "markdown" | "rst" | "csv" | "tsv" | "log" => Self::Text,
+                "pdf" => Self::Pdf,
+                "docx" => Self::Docx,
+                "png" | "jpg" | "jpeg" | "webp" | "tif" | "tiff" | "bmp" => Self::Image,
+                "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wma" | "aiff" => {
+                    Self::Audio
+                }
+                "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "mpeg" | "mpg" | "wmv"
+                | "m2ts" => Self::Video,
+                _ => return None,
+            },
+        )
+    }
+
+    pub fn timed(self) -> bool {
+        matches!(self, Self::Audio | Self::Video)
+    }
+}
+
+pub struct Section {
+    pub page: Option<usize>,
+    pub time: Option<(u64, u64)>,
+    pub text: String,
+}
+
+impl Section {
+    pub fn text(text: String, page: Option<usize>) -> Self {
+        Self {
+            page,
+            time: None,
+            text,
+        }
+    }
+    pub fn timed(text: String, start: u64, end: u64) -> Self {
+        Self {
+            page: None,
+            time: Some((start, end)),
+            text,
+        }
+    }
+}
+
+pub struct Visual {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+}
+
+pub fn timestamp(ms: u64) -> String {
+    let secs = ms / 1000;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        secs / 3600,
+        (secs / 60) % 60,
+        secs % 60,
+        ms % 1000
+    )
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SearchResult {
+    pub path: String,
+    pub page: Option<usize>,
+    pub line_start: Option<u64>,
+    pub line_end: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+    pub text: String,
+}
+
+impl SearchResult {
+    pub fn location(&self) -> String {
+        if let Some(page) = self.page {
+            return format!("Página {page}");
+        }
+        if let (Some(start), Some(end)) = (self.start_ms, self.end_ms) {
+            return if start == end {
+                timestamp(start)
+            } else {
+                format!("{}–{}", timestamp(start), timestamp(end))
+            };
+        }
+        let unit = match Kind::from_path(Path::new(&self.path)) {
+            Some(Kind::Docx) => "Parágrafos",
+            Some(Kind::Image) => "Linhas OCR",
+            _ => "Linhas",
+        };
+        format!(
+            "{unit} {}–{}",
+            self.line_start.unwrap_or(1),
+            self.line_end.unwrap_or(1)
+        )
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SearchResults {
+    pub results: Vec<SearchResult>,
+}
+
+pub struct IndexedDocument {
+    pub path: String,
+    pub chunks: usize,
+}
+
+#[derive(Default)]
+pub struct ImportReport {
+    pub documents: Vec<IndexedDocument>,
+    pub removed: usize,
+    pub errors: Vec<String>,
+}

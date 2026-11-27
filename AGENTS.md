@@ -1,0 +1,26 @@
+# Fluxo de trabalho
+
+Este projeto usa duas branches permanentes. `develop` recebe as mudanças do dia a dia. `main` guarda o código pronto para release. Comece cada mudança conferindo `git status --short --branch` e preserve alterações locais de outras pessoas.
+
+## Validação antes de promover uma versão
+
+1. Em `develop`, valide a formatação, a análise estática, os testes e a compilação de release.
+
+   ```bash
+   cargo fmt --all --check
+   cargo clippy --locked --all-targets -- -D warnings
+   cargo test --locked
+   cargo build --release --locked
+   ```
+
+2. Confira a versão com `./target/release/local-notebook --version`. Se a mudança afetar a CLI, o painel ou o MCP, teste o fluxo afetado. Use arquivos de exemplo e um índice temporário.
+3. Ao preparar uma nova versão, alinhe a versão em `Cargo.toml`, `Cargo.lock` e nos metadados do MCP. Registre no README as mudanças que afetam instalação ou uso.
+
+## Release e deploy
+
+1. Promova `develop` para `main` apenas quando o usuário pedir a release. Com a árvore limpa, use `git switch main` e `git merge --ff-only develop`. Se as branches tiverem divergido, resolva a integração em `develop` e valide novamente.
+2. Gere o binário a partir de `main` com `cargo build --release --locked` e confirme a versão do executável. Crie uma tag anotada `vX.Y.Z` correspondente à versão do pacote.
+3. Quando a publicação estiver autorizada, confira o repositório de destino e envie `main`, `develop` e a tag. Se houver uma release no GitHub, associe os binários testados à tag e identifique a plataforma e a arquitetura de cada arquivo.
+4. Volte a `develop` após a release. Use a última tag publicada como referência para diagnosticar ou reverter uma publicação.
+
+Mantenha credenciais, configurações pessoais, documentos indexados, bancos locais, modelos baixados e artefatos de compilação fora dos commits. Uma compilação local pode ser feita como parte da validação. Push, publicação e mudanças de visibilidade dependem de autorização do usuário.
