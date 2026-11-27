@@ -12,19 +12,22 @@ step() {
 }
 
 usage() {
-    printf '%s\n' 'Uso: bash install.sh [--no-path]' \
-        'Instala o local-llm-notebook e os recursos de PDF, OCR, áudio e vídeo no Linux com APT.' \
+    printf '%s\n' 'Uso: bash install.sh [--no-path] [--no-hybrid]' \
+        'Instala o local-llm-notebook com busca híbrida, PDF, OCR, áudio e vídeo no Linux com APT.' \
+        '--no-hybrid pula a instalação inicial do modelo de busca.' \
         'LOCAL_LLM_NOTEBOOK_INSTALL_PREFIX permite escolher o prefixo (padrão: ~/.local).'
 }
 
 update_path=1
-case ${1:-} in
-    '') ;;
-    --no-path) update_path=0 ;;
-    --help|-h) usage; exit 0 ;;
-    *) usage >&2; exit 1 ;;
-esac
-(( $# <= 1 )) || fail 'Informe apenas uma opção.'
+install_hybrid=1
+for option in "$@"; do
+    case $option in
+        --no-path) update_path=0 ;;
+        --no-hybrid) install_hybrid=0 ;;
+        --help|-h) usage; exit 0 ;;
+        *) usage >&2; exit 1 ;;
+    esac
+done
 [[ $(uname -s) == Linux ]] || fail 'O instalador automático requer Linux. Veja a instalação manual no README.'
 (( EUID != 0 )) || fail 'Execute como usuário normal. O instalador pede sudo apenas para o APT.'
 
@@ -50,6 +53,9 @@ has_system_tools() {
     for tool in cc c++ make cmake git curl sha256sum pdftotext pdftoppm pdfimages ffmpeg ffprobe tesseract; do
         command -v "$tool" >/dev/null || return 1
     done
+    if (( install_hybrid )); then
+        python3 -I -m venv "$work/python-check" >/dev/null 2>&1 || return 1
+    fi
     languages=$(tesseract --list-langs 2>/dev/null) || return 1
     grep -Fxq por <<< "$languages" && grep -Fxq eng <<< "$languages"
 }
@@ -57,12 +63,16 @@ has_system_tools() {
 if ! has_system_tools; then
     command -v apt-get >/dev/null && command -v sudo >/dev/null ||
         fail 'Instale os requisitos do README ou use Ubuntu/Debian com apt-get e sudo.'
-    step 'Instalando os pacotes de compilação, PDF, OCR e mídia'
+    step 'Instalando os pacotes de sistema'
+    hybrid_packages=()
+    if (( install_hybrid )); then
+        hybrid_packages=(python3 python3-venv)
+    fi
     sudo apt-get update
     sudo apt-get install -y --no-install-recommends \
         build-essential ca-certificates cmake curl git poppler-utils ffmpeg \
-        tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
-    has_system_tools || fail 'Alguma ferramenta ou idioma do Tesseract ainda está indisponível.'
+        tesseract-ocr tesseract-ocr-por tesseract-ocr-eng "${hybrid_packages[@]}"
+    has_system_tools || fail 'Algum requisito de sistema ainda está indisponível.'
 fi
 
 download() {
@@ -134,6 +144,10 @@ if [[ -f "$script_dir/Cargo.toml" && -f "$script_dir/src/main.rs" ]]; then
 fi
 "${cargo_command[@]}" install "${source_options[@]}" --locked --root "$work/app"
 "$work/app/bin/local-llm-notebook" --version
+if (( install_hybrid )); then
+    step 'Preparando a busca híbrida local'
+    "$work/app/bin/local-llm-notebook" setup-hybrid
+fi
 install_file "$work/app/bin/local-llm-notebook" "$bin/local-llm-notebook" 0755
 
 add_path() {

@@ -1,5 +1,6 @@
 mod agents;
 mod cli;
+mod hybrid;
 mod ingest;
 mod mcp;
 mod model;

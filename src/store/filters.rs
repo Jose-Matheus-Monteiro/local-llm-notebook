@@ -48,10 +48,17 @@ impl SearchFilter {
         })
     }
 
-    pub fn with_hybrid(mut self, enabled: bool, query: &str, limit: u32) -> Result<Self> {
-        if enabled {
-            super::query::search_expression(query, limit)?;
-            self.semantic = Some(SemanticQuery::create(query)?);
+    pub fn with_hybrid(mut self, enabled: Option<bool>, query: &str, limit: u32) -> Result<Self> {
+        match enabled {
+            Some(true) => {
+                super::query::search_expression(query, limit)?;
+                self.semantic = Some(SemanticQuery::create(query)?);
+            }
+            None if crate::hybrid::installed().is_some() => {
+                super::query::search_expression(query, limit)?;
+                self.semantic = SemanticQuery::create(query).ok();
+            }
+            _ => {}
         }
         Ok(self)
     }

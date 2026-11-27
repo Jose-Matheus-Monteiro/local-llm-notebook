@@ -8,7 +8,7 @@ Pesquise arquivos locais pelo terminal ou por agentes compatíveis com **MCP std
 
 ### Instalar e abrir
 
-No Ubuntu ou Debian, o instalador prepara o aplicativo, Poppler, Tesseract, FFmpeg e Whisper.cpp com um modelo local.
+No Ubuntu ou Debian, o instalador prepara o aplicativo, a busca híbrida local, Poppler, Tesseract, FFmpeg e Whisper.cpp.
 
 ```bash
 curl -fsSLo local-llm-notebook-install.sh https://raw.githubusercontent.com/Jose-Matheus-Monteiro/local-llm-notebook/main/install.sh
@@ -24,7 +24,7 @@ cargo install --git https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.
 
 ### Usar o painel e a CLI
 
-- **`i`** importa um arquivo, pasta ou URL. Reimportar uma pasta sincroniza o índice.
+- **`i`** abre a importação. Digite ou cole um caminho ou URL e pressione **Enter**, ou use **F2** para escolher um arquivo e **F3** para escolher uma pasta na janela gráfica. Reimportar uma pasta sincroniza o índice.
 - **`/`** pesquisa. **`b`** abre **Notebooks**, **`c`** abre **Configurações** e **`m`** abre **Banco de dados**.
 - Em **Configurações → Idioma**, pressione **Enter** para alternar entre **Português** e **English**. A escolha é global e fica salva. A tela também permite escolher o tema, o escopo da busca e os ajustes de indexação.
 - Por padrão, a busca consulta todos os cadernos. O escopo salvo vale para o painel, a CLI e o MCP. A importação usa o caderno ativo.
@@ -37,6 +37,8 @@ local-llm-notebook agents
 ```
 
 ### Sincronizar, filtrar e copiar citações
+
+O seletor gráfico usa **Zenity** no Linux. Se o comando faltar no Ubuntu ou Debian, instale com `sudo apt install zenity`. Em sessões sem interface gráfica, use o campo de caminho ou URL.
 
 ```bash
 local-llm-notebook folder add ./documentos
@@ -64,24 +66,17 @@ Use argumentos diferentes por cliente para limitar o acesso. Por exemplo, config
 
 ### Busca híbrida local
 
-Instale [sentence-transformers](https://github.com/huggingface/sentence-transformers) em um ambiente Python e baixe o modelo [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) para um diretório local, incluindo a configuração, o tokenizer e os pesos Safetensors. Depois:
+O instalador baixa o modelo multilíngue [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) e prepara um ambiente Python isolado com PyTorch para CPU. A primeira instalação exige internet. O ambiente e o modelo ocupam cerca de 2 GiB no Linux x86-64. Depois, importar ou sincronizar arquivos gera os vetores pendentes. A CLI, o painel e o MCP combinam automaticamente palavras-chave e similaridade semântica. A busca roda offline e inclui por palavras-chave os trechos que ainda aguardam vetorização.
+
+Para migrar da versão 0.6.0, atualize o executável e prepare os cadernos existentes uma vez.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.7.1'
-.venv/bin/pip install 'sentence-transformers==5.1.2' 'transformers==4.57.3'
-.venv/bin/hf download intfloat/multilingual-e5-small \
-  config.json modules.json 1_Pooling/config.json sentence_bert_config.json \
-  tokenizer.json tokenizer_config.json special_tokens_map.json sentencepiece.bpe.model model.safetensors \
-  --local-dir ./models/multilingual-e5-small
-
-export LOCAL_LLM_NOTEBOOK_EMBED_PYTHON="$PWD/.venv/bin/python"
-export LOCAL_LLM_NOTEBOOK_EMBED_MODEL="$PWD/models/multilingual-e5-small"
-local-llm-notebook embed --notebook principal
-local-llm-notebook search "prazo de reembolso" --hybrid
+local-llm-notebook update && local-llm-notebook setup-hybrid
 ```
 
-Repita `embed` após atualizar os documentos para vetorizar só os trechos pendentes. No painel, inclua `mode:hybrid` na pesquisa. No MCP, defina as duas variáveis no ambiente do servidor e passe `hybrid: true` para `search_documents`. O modelo roda localmente. Trechos ainda sem vetor continuam pesquisáveis por palavras-chave.
+Se você já atualizou pelo painel ou compilou apenas o executável, execute somente `local-llm-notebook setup-hybrid`. No Ubuntu e no Debian, essa etapa usa `python3-venv` e `curl`.
+
+Use `--no-hybrid` no instalador para pular o download inicial. Para buscar somente por palavras-chave em uma instalação com o modelo, use `--lexical` na CLI, `mode:lexical` no painel ou `hybrid: false` no MCP.
 
 ### Backup e restauração
 
@@ -92,7 +87,7 @@ local-llm-notebook backup caderno-com-fontes.zip --include-files
 local-llm-notebook restore caderno-com-fontes.zip --files-dir ./copias
 ```
 
-Crie `./copias` antes de restaurar com arquivos. A restauração cria outro caderno e mantém os originais. Um backup sem cópias conserva os trechos e as referências, com prefixo `backup:` nos caminhos locais. A prévia visual fica disponível para as cópias restauradas. Cadastre novamente as pastas que quiser sincronizar na nova máquina. Use `embed` para recriar os vetores no destino.
+Crie `./copias` antes de restaurar com arquivos. A restauração cria outro caderno e mantém os originais. Um backup sem cópias conserva os trechos e as referências, com prefixo `backup:` nos caminhos locais. A prévia visual fica disponível para as cópias restauradas. Cadastre novamente as pastas que quiser sincronizar na nova máquina. Com a busca híbrida instalada, a restauração recria os vetores no destino.
 
 ### Atualizar e desinstalar
 
@@ -117,7 +112,7 @@ Search local files from the terminal or through agents that support **MCP stdio*
 
 ### Install and launch
 
-On Ubuntu or Debian, the installer sets up the app, Poppler, Tesseract, FFmpeg and Whisper.cpp with a local model.
+On Ubuntu or Debian, the installer sets up the app, local hybrid search, Poppler, Tesseract, FFmpeg and Whisper.cpp.
 
 ```bash
 curl -fsSLo local-llm-notebook-install.sh https://raw.githubusercontent.com/Jose-Matheus-Monteiro/local-llm-notebook/main/install.sh
@@ -133,7 +128,7 @@ cargo install --git https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.
 
 ### Use the dashboard and CLI
 
-- **`i`** imports a file, folder or URL. Reimporting a folder synchronizes its index.
+- **`i`** opens import. Type or paste a path or URL and press **Enter**, or use **F2** to pick a file and **F3** to pick a folder in a graphical dialog. Reimporting a folder synchronizes its index.
 - **`/`** searches. **`b`** opens **Notebooks**, **`c`** opens **Settings** and **`m`** opens **Database**.
 - Open **Settings → Language** and press **Enter** to switch between **English** and **Português**. In the default Portuguese interface, this is **Configurações → Idioma**. The choice is saved for all notebooks. Settings also offers theme, search scope and indexing controls.
 - Search covers all notebooks by default. The saved scope applies to the dashboard, CLI and MCP. Imports go into the active notebook.
@@ -146,6 +141,8 @@ local-llm-notebook agents
 ```
 
 ### Sync, filter and copy citations
+
+The graphical picker uses **Zenity** on Linux. If the command is missing on Ubuntu or Debian, install it with `sudo apt install zenity`. In sessions without a graphical desktop, use the path or URL field.
 
 ```bash
 local-llm-notebook folder add ./documents
@@ -173,24 +170,17 @@ To restrict access, give each client its own launch arguments. For example, conf
 
 ### Local hybrid search
 
-Install [sentence-transformers](https://github.com/huggingface/sentence-transformers) in a Python environment and download [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) to a local directory, including its configuration, tokenizer and Safetensors weights. Then:
+The installer downloads the [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) embedding model and sets up an isolated Python environment with CPU PyTorch. The initial install needs internet access. The environment and model use about 2 GiB on x86-64 Linux. Importing or syncing files then generates pending vectors. The CLI, dashboard and MCP automatically combine keyword matches and semantic similarity. Search runs offline and includes excerpts awaiting vectorization through keyword matches.
+
+To migrate from version 0.6.0, update the executable and prepare your existing notebooks once.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.7.1'
-.venv/bin/pip install 'sentence-transformers==5.1.2' 'transformers==4.57.3'
-.venv/bin/hf download intfloat/multilingual-e5-small \
-  config.json modules.json 1_Pooling/config.json sentence_bert_config.json \
-  tokenizer.json tokenizer_config.json special_tokens_map.json sentencepiece.bpe.model model.safetensors \
-  --local-dir ./models/multilingual-e5-small
-
-export LOCAL_LLM_NOTEBOOK_EMBED_PYTHON="$PWD/.venv/bin/python"
-export LOCAL_LLM_NOTEBOOK_EMBED_MODEL="$PWD/models/multilingual-e5-small"
-local-llm-notebook embed --notebook principal
-local-llm-notebook search "refund deadline" --hybrid
+local-llm-notebook update && local-llm-notebook setup-hybrid
 ```
 
-Run `embed` again after document updates to vectorize pending excerpts only. Add `mode:hybrid` to a dashboard query. For MCP, set both variables in the server environment and pass `hybrid: true` to `search_documents`. The model runs locally. Excerpts without vectors remain available to keyword search.
+If you already updated through the dashboard or built only the executable, run `local-llm-notebook setup-hybrid` on its own. On Ubuntu and Debian, this step uses `python3-venv` and `curl`.
+
+Pass `--no-hybrid` to the installer to skip the initial download. To run a keyword-only search with the model installed, use `--lexical` in the CLI, `mode:lexical` in the dashboard or `hybrid: false` in MCP.
 
 ### Backup and restore
 
@@ -201,7 +191,7 @@ local-llm-notebook backup notebook-with-sources.zip --include-files
 local-llm-notebook restore notebook-with-sources.zip --files-dir ./copies
 ```
 
-Create `./copies` before restoring a backup with files. Restoring creates a separate notebook and preserves originals. A backup without file copies retains text and citations, with `backup:` on local paths. Visual previews are available for restored copies. Register folders again on the destination machine to resume syncing. Run `embed` to rebuild vectors on the destination.
+Create `./copies` before restoring a backup with files. Restoring creates a separate notebook and preserves originals. A backup without file copies retains text and citations, with `backup:` on local paths. Visual previews are available for restored copies. Register folders again on the destination machine to resume syncing. With hybrid search installed, restore rebuilds the vectors on the destination.
 
 ### Update and uninstall
 

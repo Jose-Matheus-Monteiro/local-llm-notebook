@@ -6,6 +6,7 @@ mod import;
 mod query;
 mod scope;
 mod semantic;
+pub(crate) use semantic::verify_encoder;
 mod settings;
 mod statistics;
 mod storage;

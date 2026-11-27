@@ -1,3 +1,4 @@
+use crate::hybrid;
 use crate::platform::{appearance, environment};
 use crate::store::{Catalog, Notebook};
 use crate::terminal::one_line;
@@ -21,6 +22,9 @@ struct Plan {
     directories: BTreeSet<PathBuf>,
     profiles: BTreeSet<PathBuf>,
     cargo: BTreeSet<(PathBuf, &'static str)>,
+    hybrid_roots: BTreeSet<PathBuf>,
+    hybrid_files: BTreeSet<PathBuf>,
+    hybrid_directories: BTreeSet<PathBuf>,
 }
 
 pub fn run(dry_run: bool, interactive: bool) -> Result<()> {
@@ -35,6 +39,12 @@ pub fn run(dry_run: bool, interactive: bool) -> Result<()> {
     }
     for path in &plan.files {
         println!("Remover · {}", display(path));
+    }
+    for root in &plan.hybrid_roots {
+        println!(
+            "Remover arquivos instalados da busca híbrida · {}",
+            display(root)
+        );
     }
     for (root, name) in &plan.cargo {
         println!("Desinstalar via Cargo · {name} · {}", display(root));
@@ -127,6 +137,7 @@ impl Plan {
             return Ok(());
         }
         self.directories.insert(data.to_path_buf());
+        self.add_hybrid(data)?;
         self.add_index(&data.join("index.sqlite3"))?;
         let notebooks = data.join("notebooks");
         if is_directory(&notebooks)? {
@@ -209,6 +220,39 @@ impl Plan {
         Ok(())
     }
 
+    fn add_hybrid(&mut self, data: &Path) -> Result<()> {
+        self.add_file(data.join(hybrid::LOCK), true)?;
+        let root = data.join(hybrid::DIRECTORY);
+        let inventory = root.join(hybrid::INVENTORY);
+        if !is_directory(&root)? || !regular(&inventory)? {
+            return Ok(());
+        }
+        let paths: BTreeSet<PathBuf> =
+            serde_json::from_reader(File::open(&inventory)?.take(8 * 1024 * 1024))
+                .context("Inventário inválido da busca híbrida")?;
+        let entries = walkdir::WalkDir::new(&root)
+            .into_iter()
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || entry
+                        .path()
+                        .strip_prefix(&root)
+                        .is_ok_and(|path| paths.contains(path))
+            });
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type();
+            if kind.is_dir() {
+                self.hybrid_directories.insert(entry.into_path());
+            } else if kind.is_file() || kind.is_symlink() {
+                self.hybrid_files.insert(entry.into_path());
+            }
+        }
+        self.hybrid_files.insert(inventory);
+        self.hybrid_roots.insert(root);
+        Ok(())
+    }
+
     fn add_index(&mut self, path: &Path) -> Result<()> {
         if regular(path)? && Notebook::new(path.to_owned())?.is_index().unwrap_or(false) {
             self.files.insert(path.to_owned());
@@ -277,6 +321,10 @@ impl Plan {
                 "O Cargo não conseguiu desinstalar {package}."
             );
         }
+        for path in &self.hybrid_files {
+            fs::remove_file(path)?;
+        }
+        remove_empty_dirs(&self.hybrid_directories)?;
         for path in &self.files {
             ensure!(regular(path)?, "Arquivo alterado: {}", display(path));
             fs::remove_file(path)
@@ -292,19 +340,23 @@ impl Plan {
                 file.persist(path)?;
             }
         }
-        for path in self.directories.iter().rev() {
-            match fs::remove_dir(path) {
-                Ok(()) => (),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
-                    ) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
+        remove_empty_dirs(&self.directories)
     }
+}
+
+fn remove_empty_dirs(directories: &BTreeSet<PathBuf>) -> Result<()> {
+    for path in directories.iter().rev() {
+        match fs::remove_dir(path) {
+            Ok(()) => (),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
+                ) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn installed_parent(executable: &Path) -> Option<(&Path, &Path)> {

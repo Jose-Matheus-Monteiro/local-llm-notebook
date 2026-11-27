@@ -6,7 +6,7 @@ use crate::{
     store::{Catalog, Notebook, SearchFilter, export_notebook, restore_notebook},
     tui, update,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand, builder::Styles, builder::styling::AnsiColor};
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
@@ -88,7 +88,9 @@ enum Command {
         #[arg(long)]
         files_dir: Option<PathBuf>,
     },
-    /// Cria vetores locais para a busca híbrida.
+    /// Instala o modelo local e prepara os cadernos existentes para a busca híbrida.
+    SetupHybrid,
+    /// Cria vetores locais pendentes para a busca híbrida.
     Embed {
         /// Nome ou ID de caderno.
         #[arg(long)]
@@ -122,6 +124,9 @@ enum Command {
         /// Combina BM25 e vetores de um modelo local.
         #[arg(long)]
         hybrid: bool,
+        /// Usa somente a busca por palavras-chave.
+        #[arg(long, conflicts_with = "hybrid")]
+        lexical: bool,
     },
     /// Executa o MCP via entrada e saída padrão.
     Mcp {
@@ -348,6 +353,29 @@ pub fn run() -> Result<bool> {
             if let Some(files) = files {
                 println!("Cópias em {}", one_line(&files.to_string_lossy()));
             }
+            if crate::hybrid::installed().is_some()
+                && let Err(error) = record.notebook.build_embeddings()
+            {
+                eprintln!(
+                    "O caderno foi restaurado. Falha na vetorização · {}. Para tentar novamente, execute setup-hybrid.",
+                    one_line(&format!("{error:#}"))
+                );
+            }
+        }
+        Command::SetupHybrid => {
+            crate::hybrid::install()?;
+            let index = notebook()?;
+            let mut count = 0;
+            if manage_catalog {
+                for record in Catalog::discover(index)?.list()? {
+                    count += record.notebook.build_embeddings().with_context(|| {
+                        format!("Falha ao preparar o caderno {}", one_line(&record.name))
+                    })?;
+                }
+            } else {
+                count = index.build_embeddings()?;
+            }
+            println!("Busca híbrida pronta. {count} vetor(es) criado(s).");
         }
         Command::Embed { notebook: selector } => {
             let mut index = notebook()?;
@@ -369,9 +397,15 @@ pub fn run() -> Result<bool> {
             before,
             cite,
             hybrid,
+            lexical,
         } => {
+            let mode = if lexical {
+                Some(false)
+            } else {
+                hybrid.then_some(true)
+            };
             let filter = SearchFilter::new(format.as_deref(), after.as_deref(), before.as_deref())?
-                .with_hybrid(hybrid, &query, limit)?;
+                .with_hybrid(mode, &query, limit)?;
             let results = if manage_catalog {
                 Catalog::discover(notebook()?)?.search_filtered(
                     &query,

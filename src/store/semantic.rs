@@ -2,6 +2,7 @@ use super::catalog::begin_index_write;
 use super::folders::FileStamp;
 use super::query::{metadata_sql, read_result};
 use super::{Notebook, SearchFilter, has_table};
+use crate::hybrid::{self, Runtime};
 use crate::model::SearchResult;
 use crate::platform::{environment, files::app_data_dir, process::run_with_input};
 use anyhow::{Context, Result, ensure};
@@ -26,6 +27,9 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 from sentence_transformers import SentenceTransformer
+import torch
+
+torch.set_num_threads(min(4, os.cpu_count() or 1))
 
 model = SentenceTransformer(
     sys.argv[1], device="cpu", local_files_only=True, trust_remote_code=False,
@@ -37,6 +41,7 @@ json.dump(vectors.tolist(), sys.stdout, allow_nan=False)
 
 struct Encoder {
     directory: PathBuf,
+    python: PathBuf,
     key: String,
 }
 
@@ -47,16 +52,38 @@ pub(super) struct SemanticQuery {
 
 impl Encoder {
     fn local() -> Result<Self> {
-        let directory = environment::value("LOCAL_LLM_NOTEBOOK_EMBED_MODEL")
+        let managed = hybrid::installed();
+        let model = environment::value("LOCAL_LLM_NOTEBOOK_EMBED_MODEL").map(PathBuf::from);
+        let use_managed_python = model.is_none();
+        let directory = match (model, &managed) {
+            (Some(model), _) => model,
+            (None, Some(runtime)) => runtime.model.clone(),
+            (None, None) => app_data_dir()?.join("models/multilingual-e5-small"),
+        };
+        let python = environment::value("LOCAL_LLM_NOTEBOOK_EMBED_PYTHON")
             .map(PathBuf::from)
-            .map_or_else(|| Ok::<_, anyhow::Error>(app_data_dir()?.join("models/multilingual-e5-small")), Ok)?
+            .or_else(|| {
+                managed
+                    .filter(|_| use_managed_python)
+                    .map(|runtime| runtime.python)
+            })
+            .unwrap_or_else(|| "python3".into());
+        Self::new(python, directory)
+    }
+
+    fn new(python: PathBuf, directory: PathBuf) -> Result<Self> {
+        let directory = directory
             .canonicalize()
-            .context("Configure LOCAL_LLM_NOTEBOOK_EMBED_MODEL com o diretório local de multilingual-e5-small")?;
+            .context("Modelo local indisponível. Execute local-llm-notebook setup-hybrid")?;
         let config = FileStamp::read(&directory.join("config.json").canonicalize()?)?;
         let weights = FileStamp::read(&directory.join("model.safetensors").canonicalize()?)?;
         let tokenizer = FileStamp::read(&directory.join("tokenizer.json").canonicalize()?)?;
         let key = serde_json::to_string(&("e5-small-v1", &directory, config, weights, tokenizer))?;
-        Ok(Self { directory, key })
+        Ok(Self {
+            directory,
+            python,
+            key,
+        })
     }
 
     fn encode<'a>(
@@ -72,10 +99,9 @@ impl Encoder {
         serde_json::to_writer(&mut input, &inputs)?;
         input.flush()?;
         input.seek(SeekFrom::Start(0))?;
-        let python = environment::value("LOCAL_LLM_NOTEBOOK_EMBED_PYTHON")
-            .unwrap_or_else(|| "python3".into());
         let output = run_with_input(
-            Command::new(python)
+            Command::new(&self.python)
+                .args(["-I", "-B"])
                 .arg("-c")
                 .arg(ENCODE)
                 .arg(&self.directory),
@@ -83,7 +109,7 @@ impl Encoder {
             Duration::from_secs(300),
             8 * 1024 * 1024,
         )
-        .context("Falha no modelo local. Instale sentence-transformers no Python escolhido")?;
+        .context("Falha ao executar o modelo de busca local")?;
         let mut vectors: Vec<Vec<f32>> = serde_json::from_reader(output)?;
         ensure!(
             vectors.len() == inputs.len(),
@@ -106,6 +132,12 @@ impl Encoder {
         }
         Ok(vectors)
     }
+}
+
+pub(crate) fn verify_encoder(runtime: &Runtime) -> Result<()> {
+    Encoder::new(runtime.python.clone(), runtime.model.clone())?
+        .encode("query", ["teste local"])?;
+    Ok(())
 }
 
 impl SemanticQuery {

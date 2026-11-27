@@ -164,6 +164,17 @@ impl Notebook {
                 })),
             }
         }
+        if total != 0 && crate::hybrid::installed().is_some() {
+            update(ImportUpdate::Progress(ImportProgress::Embedding { total }));
+            if let Err(error) = self.build_embeddings() {
+                update(ImportUpdate::Entry(ImportEntry {
+                    path: "Busca híbrida".to_owned(),
+                    outcome: ImportOutcome::Failed(format!(
+                        "Os trechos continuam disponíveis por palavras-chave. Falha na vetorização · {error:#}"
+                    )),
+                }));
+            }
+        }
     }
 
     fn ingest(

@@ -113,5 +113,8 @@ fn progress_line(progress: &ImportProgress) -> String {
         ImportProgress::Cleaning { total } => {
             format!("{total}/{total} arquivos · atualizando índice")
         }
+        ImportProgress::Embedding { total } => {
+            format!("{total}/{total} arquivos · preparando busca híbrida")
+        }
     }
 }

@@ -69,6 +69,12 @@ pub(in crate::tui) fn draw(
             *total,
             None,
         ),
+        ImportProgress::Embedding { total } => (
+            theme.tr("Gerando vetores locais", "Generating local embeddings"),
+            *total,
+            *total,
+            None,
+        ),
     };
     let processed = if import.is_running() || import.interrupted {
         processed

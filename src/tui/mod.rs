@@ -13,6 +13,7 @@ mod background;
 mod catalog;
 mod citation;
 mod database;
+mod file_picker;
 mod import;
 mod panels;
 mod resources;
@@ -121,6 +122,7 @@ fn run_loop(
     let mut next_agent_refresh = Instant::now();
     let mut resources = resources::Resources::new();
     loop {
+        app.check_file_picker();
         app.check_import();
         resources.refresh(app);
         if let Some(database) = &mut app.database {
@@ -180,6 +182,7 @@ fn run_loop(
                 .as_ref()
                 .is_some_and(import::ImportScreen::is_running)
                 .then_some(REFRESH_INTERVAL),
+            app.file_picker_open().then_some(REFRESH_INTERVAL),
             viewing_agents.then(|| next_agent_refresh.saturating_duration_since(now)),
             check.is_some().then_some(REFRESH_INTERVAL),
             app.database

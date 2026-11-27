@@ -174,20 +174,50 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
         let mut prompt_lines = vec![input_line];
         if matches!(prompt, Prompt::Search) {
             prompt_lines.push(Line::styled(
-                "  format:pdf  after:2026-01-01  notebook:principal  mode:hybrid",
+                "  format:pdf  after:2026-01-01  notebook:principal  mode:lexical",
                 inactive,
             ));
+        } else if matches!(prompt, Prompt::Import) {
+            let (message, style) = if app.file_picker_open() {
+                (
+                    theme.tr("Seletor gráfico aberto…", "Graphical picker open…"),
+                    inactive,
+                )
+            } else if !app.notice.is_empty() {
+                (
+                    app.notice.as_str(),
+                    if app.warning {
+                        theme.bold(theme.warning)
+                    } else {
+                        inactive
+                    },
+                )
+            } else {
+                (
+                    theme.tr(
+                        "Digite ou cole um caminho ou uma URL.",
+                        "Type or paste a path or URL.",
+                    ),
+                    inactive,
+                )
+            };
+            prompt_lines.push(Line::styled(message, style));
         }
         frame.render_widget(Paragraph::new(prompt_lines), status);
-        draw_shortcuts(
-            frame,
-            shortcuts,
+        let keys = if app.file_picker_open() {
+            theme.tr("Esc fechar seletor", "Esc close picker")
+        } else if matches!(prompt, Prompt::Import) {
+            theme.tr(
+                "F2 escolher arquivo   F3 escolher pasta   Enter importar   Esc cancelar",
+                "F2 choose file   F3 choose folder   Enter import   Esc cancel",
+            )
+        } else {
             theme.tr(
                 "Enter confirmar   Esc cancelar",
                 "Enter confirm   Esc cancel",
-            ),
-            inactive,
-        );
+            )
+        };
+        draw_shortcuts(frame, shortcuts, keys, inactive);
     } else {
         let notice = if app.warning && !app.notice.is_empty() {
             app.notice.clone()

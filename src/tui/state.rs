@@ -1,6 +1,7 @@
 use super::agent_panel::AgentPanel;
 use super::catalog::{Action as CatalogAction, CatalogScreen};
 use super::database::DatabaseScreen;
+use super::file_picker::{FilePicker, Selection};
 use super::import::ImportScreen;
 use super::search_scope::ScopeScreen;
 use super::settings::{Action as SettingsAction, SettingsScreen};
@@ -13,6 +14,7 @@ use crate::terminal::one_line;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
+use std::task::Poll;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum View {
@@ -64,6 +66,7 @@ pub(super) struct App {
     pub(super) notice: String,
     pub(super) warning: bool,
     pub(super) import: Option<ImportScreen>,
+    file_picker: Option<FilePicker>,
     pub(super) settings: Option<SettingsScreen>,
     pub(super) color_theme: ColorTheme,
     pub(super) language: Language,
@@ -116,6 +119,7 @@ impl App {
             notice: String::new(),
             warning: false,
             import: None,
+            file_picker: None,
             settings: None,
             color_theme: ColorTheme::default(),
             language: Language::default(),
@@ -267,7 +271,7 @@ impl App {
             notebooks.paste(text);
         } else if let Some(settings) = &mut self.settings {
             settings.paste(text);
-        } else if self.prompt.is_some() {
+        } else if self.prompt.is_some() && !self.file_picker_open() {
             self.append(text.chars());
         }
     }
@@ -287,7 +291,7 @@ impl App {
     }
 
     fn submit(&mut self) {
-        let (Some(prompt), Some(active)) = (self.prompt.take(), &self.active) else {
+        let Some(prompt) = self.prompt.take() else {
             return;
         };
         let value = std::mem::take(&mut self.input);
@@ -312,10 +316,57 @@ impl App {
             },
             Prompt::Import => {
                 let source = ImportSource::from(input_path(PathBuf::from(value)));
-                self.import = Some(ImportScreen::start(active.clone(), source));
-                self.notice("", false);
+                self.start_import(source);
             }
         }
+    }
+
+    fn start_import(&mut self, source: ImportSource) {
+        if let Some(active) = &self.active {
+            self.import = Some(ImportScreen::start(active.clone(), source));
+            self.prompt = None;
+            self.input.clear();
+            self.notice("", false);
+        }
+    }
+
+    pub(super) fn file_picker_open(&self) -> bool {
+        self.file_picker.is_some()
+    }
+
+    fn open_file_picker(&mut self, selection: Selection) {
+        match FilePicker::start(selection, self.language) {
+            Ok(picker) => {
+                self.file_picker = Some(picker);
+                self.notice("", false);
+            }
+            Err(error) => self.notice(error.to_string(), true),
+        }
+    }
+
+    pub(super) fn check_file_picker(&mut self) {
+        let Some(picker) = &mut self.file_picker else {
+            return;
+        };
+        let result = picker.poll(self.language);
+        if matches!(result, Ok(Poll::Pending)) {
+            return;
+        }
+        self.file_picker = None;
+        match result {
+            Ok(Poll::Ready(Some(path))) => self.start_import(ImportSource::Local(path)),
+            Ok(Poll::Ready(None)) => self.picker_cancelled(),
+            Err(error) => self.notice(error.to_string(), true),
+            Ok(Poll::Pending) => (),
+        }
+    }
+
+    fn picker_cancelled(&mut self) {
+        let message = self.language.text(
+            "Seleção cancelada. Digite ou cole o caminho.",
+            "Selection canceled. Type or paste the path.",
+        );
+        self.notice(message, false);
     }
 
     fn search(&self, query: &str) -> Result<SearchResults> {
@@ -323,15 +374,15 @@ impl App {
         let mut after = None;
         let mut before = None;
         let mut selector = None;
-        let mut hybrid = false;
+        let mut hybrid = None;
         let words: Vec<_> = query
             .split_whitespace()
             .filter(|word| {
                 let Some((key, value)) = word.split_once(':') else {
                     return true;
                 };
-                if key == "mode" && value == "hybrid" {
-                    hybrid = true;
+                if key == "mode" && matches!(value, "hybrid" | "lexical") {
+                    hybrid = Some(value == "hybrid");
                     return false;
                 }
                 let target = match key {
@@ -802,8 +853,25 @@ impl App {
             return false;
         }
         if self.prompt.is_some() {
+            if self.file_picker_open() {
+                if key.code == KeyCode::Esc {
+                    self.file_picker = None;
+                    self.picker_cancelled();
+                }
+                return false;
+            }
             match key.code {
                 KeyCode::Esc => self.prompt = None,
+                KeyCode::F(number @ (2 | 3))
+                    if matches!(self.prompt, Some(Prompt::Import))
+                        && key.kind != crossterm::event::KeyEventKind::Repeat =>
+                {
+                    self.open_file_picker(if number == 2 {
+                        Selection::File
+                    } else {
+                        Selection::Folder
+                    });
+                }
                 KeyCode::Enter => self.submit(),
                 KeyCode::Backspace => {
                     self.input.pop();
@@ -895,6 +963,7 @@ impl App {
                 } else {
                     self.prompt = Some(Prompt::Import);
                     self.input.clear();
+                    self.notice("", false);
                 }
             }
             KeyCode::Char('d') | KeyCode::Delete

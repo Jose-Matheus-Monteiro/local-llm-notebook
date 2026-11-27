@@ -70,9 +70,8 @@ struct SearchArgs {
     /// Data máxima exclusiva YYYY-MM-DD em UTC.
     #[schemars(length(min = 10, max = 10))]
     before: Option<String>,
-    /// Combina a busca lexical com vetores locais já preparados.
-    #[serde(default)]
-    hybrid: bool,
+    /// Omitir usa a busca híbrida quando disponível. Use false para buscar só por palavras-chave.
+    hybrid: Option<bool>,
 }
 
 fn default_limit() -> u32 {

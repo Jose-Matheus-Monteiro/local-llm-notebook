@@ -209,4 +209,7 @@ pub enum ImportProgress {
     Cleaning {
         total: usize,
     },
+    Embedding {
+        total: usize,
+    },
 }

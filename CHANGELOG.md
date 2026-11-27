@@ -4,6 +4,18 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.7.0 — 2026-11-27
+
+### Adicionado
+
+- O campo de importação aberto com **i** oferece um seletor gráfico no Linux para arquivo (**F2**) ou pasta (**F3**). Caminhos e URLs também podem ser digitados ou colados.
+- `setup-hybrid` prepara o modelo local e os cadernos existentes em uma única etapa.
+
+### Alterado
+
+- O instalador configura a busca híbrida por padrão. Novas importações, sincronizações e restaurações geram vetores automaticamente, e o painel, a CLI e o MCP passam a usar a busca híbrida quando o modelo está disponível.
+- A desinstalação inclui os arquivos do ambiente e do modelo criados pelo instalador.
+
 ## 0.6.0 — 2026-11-27
 
 ### Adicionado
