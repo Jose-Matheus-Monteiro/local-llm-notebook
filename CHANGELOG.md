@@ -4,6 +4,14 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.9.1 — 2026-11-27
+
+### Alterado
+
+- O painel de importação deixa uma linha em branco entre o arquivo atual e o progresso.
+- O OCR de PDFs e vídeos tem uma barra própria, em outro tom, logo acima da barra geral.
+- O fluxo de trabalho exige revisar a documentação e atualizar o changelog junto com cada entrega.
+
 ## 0.9.0 — 2026-11-27
 
 ### Alterado

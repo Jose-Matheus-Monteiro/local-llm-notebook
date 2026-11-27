@@ -2,7 +2,9 @@
 
 Este projeto usa duas branches permanentes. `develop` recebe as mudanças do dia a dia. `main` guarda o código pronto para release. Comece cada mudança conferindo `git status --short --branch` e preserve alterações locais de outras pessoas.
 
-## Changelog obrigatório
+## Documentação e changelog obrigatórios
+
+Em toda entrega, revise o README e a documentação afetada. Atualize-os no mesmo commit sempre que mudar o uso, os atalhos, as configurações, os requisitos, a instalação, a atualização, o MCP ou o fluxo de manutenção do projeto. Mantenha as seções em português e inglês do README alinhadas. Antes de concluir ou publicar, confira se os comandos e descrições correspondem ao comportamento entregue.
 
 Atualize `CHANGELOG.md` na mesma entrega de toda mudança do projeto. Registre em **Não lançado** o que mudou para quem usa, instala ou mantém o local-llm-notebook. Agrupe as entradas em **Adicionado**, **Alterado**, **Corrigido**, **Removido** ou **Segurança**, conforme o caso. Na release, mova as entradas para uma seção com a versão e a data e mantenha uma seção **Não lançado** para as próximas mudanças.
 

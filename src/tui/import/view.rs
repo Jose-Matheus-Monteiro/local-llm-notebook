@@ -1,6 +1,6 @@
 use super::ImportScreen;
 use super::details;
-use crate::model::{ImportOutcome, ImportProgress};
+use crate::model::{FileStage, ImportOutcome, ImportProgress};
 use crate::terminal::{file_label, one_line};
 use crate::tui::theme::Theme;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -19,7 +19,7 @@ pub(in crate::tui) fn draw(
     let [header, _, progress, _, totals, _, body, _, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Length(gap),
-        Constraint::Length(3),
+        Constraint::Length(4),
         Constraint::Length(gap),
         Constraint::Length(2),
         Constraint::Length(gap),
@@ -46,7 +46,7 @@ pub(in crate::tui) fn draw(
         header,
     );
 
-    let [phase, gauge, current] = Layout::vertical([Constraint::Length(1); 3]).areas(progress);
+    let [current, _, phase, gauge] = Layout::vertical([Constraint::Length(1); 4]).areas(progress);
     let elapsed = import
         .ended_after
         .unwrap_or_else(|| import.started.elapsed());
@@ -121,13 +121,40 @@ pub(in crate::tui) fn draw(
     } else {
         theme.mint
     };
-    frame.render_widget(
-        Line::from(vec![
-            Span::styled(format!("  {progress_label}"), theme.bold(accent)),
-            Span::styled(format!("  {:02}:{:02}", seconds / 60, seconds % 60), muted),
-        ]),
-        phase,
-    );
+    let elapsed_label = format!("{:02}:{:02}", seconds / 60, seconds % 60);
+    let ocr_position = if import.is_running() && !import.is_cancelling() {
+        match import.progress {
+            ImportProgress::Indexing {
+                stage: FileStage::PdfOcr { page, total },
+                ..
+            } => Some((page as u64, total as u64)),
+            ImportProgress::Indexing {
+                stage: FileStage::VideoOcr { frame, total },
+                ..
+            } => Some((frame, total)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some((current, total)) = ocr_position {
+        frame.render_widget(
+            Gauge::default()
+                .gauge_style(Style::default().fg(theme.purple).bg(theme.panel))
+                .label(format!("{progress_label}  ·  {elapsed_label}"))
+                .ratio(current.saturating_sub(1) as f64 / total.max(1) as f64)
+                .use_unicode(true),
+            phase,
+        );
+    } else {
+        frame.render_widget(
+            Line::from(vec![
+                Span::styled(format!("  {progress_label}"), theme.bold(accent)),
+                Span::styled(format!("  {elapsed_label}"), muted),
+            ]),
+            phase,
+        );
+    }
     let (ratio, label) = if total == 0 {
         let label = if import.is_running() {
             ""

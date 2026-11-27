@@ -49,7 +49,7 @@ local-llm-notebook search "prazo de reembolso" --format pdf --after 2026-01-01 -
 
 Importar uma pasta também a cadastra. Pressione **`y`** no painel para sincronizar as pastas do caderno ativo.
 
-Durante a importação, a barra conta os arquivos processados e o painel mostra a etapa atual, como extração, OCR, transcrição ou geração de vetores. Pressione **x** ou **Ctrl+C** no painel para cancelar toda a operação. O índice volta ao estado anterior e você precisa executar a importação ou sincronização novamente. O relatório separa arquivos atualizados, inalterados, removidos e falhas.
+Durante a importação, a barra conta os arquivos processados e o painel mostra a etapa atual, como extração, OCR, transcrição ou geração de vetores. Durante o OCR de PDFs ou vídeos, a barra de cima mostra a página ou o quadro em processamento, e a de baixo mostra o total de arquivos. Pressione **x** ou **Ctrl+C** no painel para cancelar toda a operação. O índice volta ao estado anterior e você precisa executar a importação ou sincronização novamente. O relatório separa arquivos atualizados, inalterados, removidos e falhas.
 
 A **Biblioteca** mostra as pastas cadastradas acima dos documentos, com a última sincronização. Em **Documentos**, pressione **Shift+Tab** para focar o painel de pastas. Use **↑/↓** para navegar pela lista, que rola junto com a seleção. **Home** e **End** vão à primeira e à última pasta. Pressione **d** e confirme com **Enter** para cancelar o cadastro da pasta selecionada. A pasta sai da sincronização e os arquivos originais e trechos indexados ficam preservados. Use `--force` para reprocessar a pasta toda. `folder remove ./documentos` cancela o cadastro e mantém os trechos existentes.
 
@@ -157,7 +157,7 @@ local-llm-notebook search "refund deadline" --format pdf --after 2026-01-01 --ci
 
 Importing a folder also registers it. Press **`y`** in the dashboard to sync the active notebook's registered folders.
 
-While importing, the progress bar counts processed files and the dashboard shows the current step, such as extraction, OCR, transcription or embedding. Press **x** or **Ctrl+C** in the dashboard to cancel the entire operation. The index returns to its previous state and you need to run the import or sync again. The report distinguishes updated, unchanged, removed and failed files.
+While importing, the progress bar counts processed files and the dashboard shows the current step, such as extraction, OCR, transcription or embedding. During PDF or video OCR, the top bar shows the current page or frame and the bottom bar shows overall file progress. Press **x** or **Ctrl+C** in the dashboard to cancel the entire operation. The index returns to its previous state and you need to run the import or sync again. The report distinguishes updated, unchanged, removed and failed files.
 
 **Library** shows registered folders and their last sync above the document list. From **Documents**, press **Shift+Tab** to focus the folders panel. Use **↑/↓** to browse. The list scrolls with the selection. **Home** and **End** jump to the first and last folder. Press **d** and confirm with **Enter** to unregister the selected folder. The folder is removed from sync and the original files and indexed excerpts are preserved. Use `--force` to process the whole folder again. `folder remove ./documents` unregisters it and preserves existing excerpts.
 
