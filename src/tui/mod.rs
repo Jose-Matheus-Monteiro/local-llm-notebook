@@ -1,55 +1,133 @@
+mod agent_panel;
 mod animation;
+mod catalog;
 mod import;
 mod panels;
+mod search_scope;
+mod settings;
+mod sidebar;
 mod state;
 mod theme;
+mod update_prompt;
 mod view;
 
 use crate::store::Notebook;
 use crate::terminal::indexing::REFRESH_INTERVAL;
 use crate::terminal::mascot;
-use anyhow::Result;
+use crate::update::{self, Release, StartupCheck};
+use anyhow::{Context, Result};
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind};
 use crossterm::execute;
 use ratatui::DefaultTerminal;
 use state::{App, View};
 use std::time::{Duration, Instant};
+use std::{env, path::Path, process::Command, task::Poll};
 use theme::Theme;
+use update_prompt::{Decision, UpdatePrompt};
 use view::draw;
 
-pub fn run(notebook: Notebook) -> Result<()> {
-    let mut app = App::new(notebook)?;
+pub fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
+    let mut app = App::new(notebook, manage_catalog)?;
+    let mut opening = true;
+    loop {
+        let Some(release) = run_panel(&mut app, opening)? else {
+            return Ok(());
+        };
+        match update::install_published(&release) {
+            Ok(executable) => return restart_panel(&executable),
+            Err(error) => {
+                let message = format!("Falha na atualização · {error:#}");
+                if let Some(screen) = &mut app.notebooks {
+                    screen.notify(message, true);
+                } else {
+                    app.notice(message, true);
+                }
+                opening = false;
+            }
+        }
+    }
+}
+
+fn restart_panel(executable: &Path) -> Result<()> {
+    let mut command = Command::new(executable);
+    command.args(env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec()).context("Não foi possível reiniciar o painel atualizado")
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command
+            .status()
+            .context("Não foi possível reiniciar o painel atualizado")?;
+        anyhow::ensure!(status.success(), "O painel atualizado terminou com erro");
+        Ok(())
+    }
+}
+
+fn run_panel(app: &mut App, opening: bool) -> Result<Option<Release>> {
     let mut terminal = ratatui::try_init()?;
     let paste_enabled = execute!(std::io::stdout(), EnableBracketedPaste).is_ok();
-    let result = run_loop(&mut terminal, &mut app);
+    let result = run_loop(&mut terminal, app, opening);
     if paste_enabled {
         let _ = execute!(std::io::stdout(), DisableBracketedPaste);
     }
     let restoration = ratatui::try_restore();
-    result?;
+    let release = result?;
     restoration?;
-    Ok(())
+    Ok(release)
 }
 
-fn run_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+fn run_loop(
+    terminal: &mut DefaultTerminal,
+    app: &mut App,
+    opening: bool,
+) -> Result<Option<Release>> {
     let theme = Theme::create();
     let motion = mascot::motion_enabled();
     let opening_started = Instant::now();
+    let mut check = opening.then(|| StartupCheck::start().ok()).flatten();
+    let mut pending = None;
+    let mut update_prompt = None;
     let mut next_agent_refresh = Instant::now();
     loop {
         app.check_import();
-        let viewing_agents = app.view == View::Agents;
+        let viewing_agents = app.view == View::Library
+            && app.notebooks.is_none()
+            && app.settings.is_none()
+            && app.scope_screen.is_none()
+            && !app.import.as_ref().is_some_and(|screen| screen.visible);
         if viewing_agents && Instant::now() >= next_agent_refresh {
-            app.refresh_agents();
+            app.agent_panel.refresh();
             next_agent_refresh = Instant::now() + Duration::from_secs(1);
         }
         let elapsed = opening_started.elapsed();
-        let opening_frame = (elapsed < animation::OPENING_DURATION).then_some(elapsed);
+        let opening_frame = (opening && elapsed < animation::OPENING_DURATION).then_some(elapsed);
+        if let Some(probe) = &mut check {
+            match probe.poll() {
+                Ok(Poll::Pending) => (),
+                Ok(Poll::Ready(release)) => {
+                    pending = release;
+                    check = None;
+                }
+                Err(_) => check = None,
+            }
+        }
+        if opening_frame.is_none() && pending.is_some() && may_offer_update(app) {
+            let size = terminal.size()?;
+            if size.width >= 32 && size.height >= 9 {
+                update_prompt = pending.take().map(UpdatePrompt::new);
+            }
+        }
         terminal.draw(|frame| {
             if let Some(elapsed) = opening_frame {
                 animation::draw_opening(frame, &theme, elapsed, motion);
             } else {
                 draw(frame, app, &theme);
+                if let Some(prompt) = &update_prompt {
+                    prompt.draw(frame, &theme);
+                }
             }
         })?;
         let now = Instant::now();
@@ -67,6 +145,7 @@ fn run_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
                 .is_some_and(import::ImportScreen::is_running)
                 .then_some(REFRESH_INTERVAL),
             viewing_agents.then(|| next_agent_refresh.saturating_duration_since(now)),
+            check.is_some().then_some(REFRESH_INTERVAL),
         ]
         .into_iter()
         .flatten()
@@ -82,12 +161,35 @@ fn run_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         }
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                if app.key(key) {
-                    return Ok(());
+                if let Some(prompt) = &mut update_prompt {
+                    match prompt.key(key) {
+                        Decision::Stay => (),
+                        Decision::Skip => update_prompt = None,
+                        Decision::Install => {
+                            return Ok(update_prompt.take().map(|prompt| prompt.release));
+                        }
+                        Decision::Exit => return Ok(None),
+                    }
+                } else if app.key(key) {
+                    return Ok(None);
                 }
             }
-            Event::Paste(text) if app.prompt.is_some() => app.append(text.chars()),
+            Event::Paste(text) if update_prompt.is_none() => app.paste(&text),
             _ => (),
         }
     }
+}
+
+fn may_offer_update(app: &App) -> bool {
+    app.prompt.is_none()
+        && app.settings.is_none()
+        && app.scope_screen.is_none()
+        && app
+            .notebooks
+            .as_ref()
+            .is_none_or(catalog::CatalogScreen::is_idle)
+        && !app
+            .import
+            .as_ref()
+            .is_some_and(|screen| screen.visible || screen.is_running())
 }

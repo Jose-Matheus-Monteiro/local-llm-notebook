@@ -1,4 +1,4 @@
-use super::state::{App, View};
+use super::state::{App, LibraryFocus, View};
 use super::theme::Theme;
 use crate::terminal::{file_label, one_line, readable};
 use ratatui::{
@@ -37,33 +37,35 @@ pub(super) fn draw_body(
                 ListItem::new(Line::from(vec![
                     Span::raw(file_label(&doc.path)),
                     Span::styled(
-                        format!("  ·  {}", doc.location()),
+                        match &doc.notebook {
+                            Some(notebook) => {
+                                format!("  ·  {} · {}", one_line(notebook), doc.location())
+                            }
+                            None => format!("  ·  {}", doc.location()),
+                        },
                         Style::default().fg(theme.muted),
                     ),
                 ]))
             })
             .collect(),
-        View::Agents => app
-            .agents
-            .iter()
-            .map(|agent| ListItem::new(one_line(&agent.name)))
-            .collect(),
     };
+    let navigates_list = app.view == View::Search || app.library_focus == LibraryFocus::Documents;
     let list_title = match app.view {
+        View::Library if navigates_list => " * Documentos ",
         View::Library => " Documentos ",
-        View::Search => " Resultados ",
-        View::Agents => " Conectados ",
+        View::Search => " * Resultados ",
     };
-    let block = theme.panel(Span::styled(list_title, theme.bold(theme.mint)));
+    let color = if navigates_list {
+        theme.purple
+    } else {
+        theme.mint
+    };
+    let block = theme.panel(Span::styled(list_title, theme.bold(color)));
     if items.is_empty() {
         let message = match app.view {
             View::Library => "Pressione i para indexar um arquivo ou pasta.",
             View::Search if app.query.is_empty() => "Pressione / para buscar.",
             View::Search => "Nenhum trecho encontrado.",
-            View::Agents => app
-                .agent_error
-                .as_deref()
-                .unwrap_or("Nenhuma sessão MCP ativa."),
         };
         frame.render_widget(
             Paragraph::new(message)
@@ -73,15 +75,21 @@ pub(super) fn draw_body(
         );
     } else {
         let mut state = ListState::default().with_selected(Some(app.selected));
-        let list = List::new(items)
-            .block(block)
-            .highlight_symbol("▸ ")
-            .highlight_style(
+        let (indicator, highlight) = if !navigates_list {
+            ("  ", Style::default().fg(theme.muted))
+        } else {
+            (
+                "▸ ",
                 theme
                     .bold(theme.mint)
                     .bg(theme.panel)
                     .add_modifier(Modifier::REVERSED),
-            );
+            )
+        };
+        let list = List::new(items)
+            .block(block)
+            .highlight_symbol(indicator)
+            .highlight_style(highlight);
         frame.render_stateful_widget(list, index, &mut state);
     }
 
@@ -103,30 +111,19 @@ pub(super) fn draw_body(
             .map(|doc| {
                 (
                     " Trecho ",
-                    format!("{} · {}", one_line(&doc.path), doc.location()),
+                    match &doc.notebook {
+                        Some(notebook) => format!(
+                            "{} · {} · {}",
+                            one_line(notebook),
+                            one_line(&doc.path),
+                            doc.location()
+                        ),
+                        None => format!("{} · {}", one_line(&doc.path), doc.location()),
+                    },
                     readable(&doc.text),
                 )
             })
             .unwrap_or((" Trecho ", String::new(), String::new())),
-        View::Agents => app
-            .agents
-            .get(app.selected)
-            .map(|agent| {
-                (
-                    " Sessão MCP ",
-                    one_line(&agent.name),
-                    format!(
-                        "Versão do cliente: {}\nTransporte: stdio\nPID do servidor: {}",
-                        one_line(&agent.version),
-                        agent.pid
-                    ),
-                )
-            })
-            .unwrap_or((
-                " Sessão MCP ",
-                String::new(),
-                "Abra um cliente configurado para iniciar o servidor MCP.".into(),
-            )),
     };
     let block = theme.panel(Span::styled(title, theme.bold(theme.purple)));
     let inner = block.inner(details);

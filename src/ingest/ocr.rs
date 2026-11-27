@@ -1,17 +1,12 @@
 use crate::model::{Extraction, ExtractionMethod, MAX_TEXT, Section};
 use crate::platform::{files::read_text, process::run};
 use anyhow::{Result, ensure};
-use std::env;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
-
-pub fn language() -> String {
-    env::var("LOCAL_NOTEBOOK_OCR_LANG").unwrap_or_else(|_| "por+eng".into())
-}
 
 fn ocr_command(input: &Path, psm: &str, language: &str) -> Result<String> {
     let output = run(
@@ -31,7 +26,7 @@ pub fn ocr_png(bytes: &[u8], psm: &str, language: &str) -> Result<String> {
     ocr_command(file.path(), psm, language)
 }
 
-pub fn image_sections(path: &Path) -> Result<Extraction> {
+pub fn image_sections(path: &Path, language: &str) -> Result<Extraction> {
     let mut header = [0; 12];
     File::open(path)?.read_exact(&mut header)?;
     let format = header.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -42,8 +37,7 @@ pub fn image_sections(path: &Path) -> Result<Extraction> {
             .any(|magic| header.starts_with(*magic))
         || (header.starts_with(b"RIFF") && &header[8..] == b"WEBP");
     ensure!(format, "O conteúdo do arquivo não é uma imagem suportada");
-    let language = language();
-    let text = ocr_command(path, "11", &language)?;
+    let text = ocr_command(path, "11", language)?;
     let used_placeholder = text.trim().is_empty();
     Ok(Extraction {
         sections: vec![Section::text(
@@ -54,7 +48,9 @@ pub fn image_sections(path: &Path) -> Result<Extraction> {
             },
             None,
         )],
-        method: ExtractionMethod::Image { language },
+        method: ExtractionMethod::Image {
+            language: language.to_owned(),
+        },
         used_placeholder,
     })
 }

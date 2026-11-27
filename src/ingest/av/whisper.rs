@@ -2,38 +2,29 @@ use super::ffmpeg::decode_wav;
 use crate::ingest::subtitles::parse_srt;
 use crate::model::{MAX_TEXT, Section, SpeechStats};
 use crate::platform::{
+    environment,
     files::{app_data_dir, read_text},
     process::run,
 };
+use crate::settings::IndexSettings;
 use anyhow::{Context, Result, ensure};
 use std::{
-    env,
     fs::{self, File},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::Duration,
 };
 
 const AUDIO_WINDOW_MS: u64 = 15 * 60 * 1000;
 
-pub(super) fn transcribe(path: &Path, duration: u64) -> Result<(Vec<Section>, SpeechStats)> {
+pub(super) fn transcribe(
+    path: &Path,
+    duration: u64,
+    settings: &IndexSettings,
+) -> Result<(Vec<Section>, SpeechStats)> {
     let data = app_data_dir().ok();
-    let model = env::var_os("LOCAL_NOTEBOOK_WHISPER_MODEL")
-        .map(PathBuf::from)
-        .or_else(|| {
-            data.as_ref().map(|dir| {
-                let models = dir.join("models");
-                let base = models.join("ggml-base.bin");
-                let tiny = models.join("ggml-tiny.bin");
-                if !base.is_file() && tiny.is_file() {
-                    tiny
-                } else {
-                    base
-                }
-            })
-        })
-        .context("Informe LOCAL_NOTEBOOK_WHISPER_MODEL")?;
-    let tool = env::var_os("LOCAL_NOTEBOOK_WHISPER_BIN")
+    let model = settings.resolved_whisper_model()?;
+    let tool = environment::value("LOCAL_LLM_NOTEBOOK_WHISPER_BIN")
         .or_else(|| {
             let bundled = data?.join("bin/whisper-cli");
             bundled.is_file().then(|| bundled.into_os_string())
@@ -41,10 +32,10 @@ pub(super) fn transcribe(path: &Path, duration: u64) -> Result<(Vec<Section>, Sp
         .unwrap_or_else(|| "whisper-cli".into());
     ensure!(
         model.is_file(),
-        "Modelo Whisper ausente em {}. Configure LOCAL_NOTEBOOK_WHISPER_MODEL",
+        "Modelo Whisper ausente em {}. Ajuste o modelo nas configurações ou em LOCAL_LLM_NOTEBOOK_WHISPER_MODEL",
         model.display()
     );
-    let language = env::var("LOCAL_NOTEBOOK_ASR_LANG").unwrap_or_else(|_| "auto".into());
+    let language = &settings.asr_language;
     let temporary = tempfile::tempdir()?;
     let wav = temporary.path().join("audio.wav");
     let prefix = temporary.path().join("transcricao");
@@ -64,7 +55,7 @@ pub(super) fn transcribe(path: &Path, duration: u64) -> Result<(Vec<Section>, Sp
                 .arg(&model)
                 .arg("-f")
                 .arg(&wav)
-                .args(["-l", &language, "-osrt", "-of"])
+                .args(["-l", language, "-osrt", "-of"])
                 .arg(&prefix),
             Duration::from_secs(1800),
             MAX_TEXT,
@@ -74,7 +65,7 @@ pub(super) fn transcribe(path: &Path, duration: u64) -> Result<(Vec<Section>, Sp
     }
     let stats = SpeechStats {
         model,
-        language,
+        language: language.clone(),
         segments: sections.len(),
     };
     Ok((sections, stats))

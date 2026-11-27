@@ -32,12 +32,15 @@ pub fn styled(text: &str, code: &str) -> String {
 pub fn heading(section: &str) {
     println!(
         "{}  {}\n",
-        styled("◆  LOCAL NOTEBOOK", "1;96"),
+        styled(concat!("◆  ", env!("CARGO_PKG_NAME")), "1;96"),
         styled(section, "90")
     );
 }
 
 pub(crate) fn file_label(path: &str) -> String {
+    if crate::model::is_web_address(path) {
+        return one_line(path);
+    }
     one_line(
         Path::new(path)
             .file_name()

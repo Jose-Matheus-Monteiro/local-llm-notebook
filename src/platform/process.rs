@@ -1,7 +1,7 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub fn run(command: &mut Command, timeout: Duration, limit: u64) -> Result<File> {
@@ -31,63 +31,123 @@ pub fn run_with_input(
         "CUDA_VISIBLE_DEVICES",
         "HIP_VISIBLE_DEVICES",
     ];
-    let mut stdout = tempfile::tempfile()?;
-    let mut stderr = tempfile::tempfile()?;
-    let tool = command.get_program().to_string_lossy().into_owned();
-    let mut child = command
+    command
         .env_clear()
         .envs(std::env::vars_os().filter(|(key, _)| {
             let key = key.to_string_lossy();
             ENVIRONMENT
                 .iter()
                 .any(|name| key.eq_ignore_ascii_case(name))
-        }))
-        .stdin(input.map_or_else(Stdio::null, Stdio::from))
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .spawn()
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => {
-                anyhow::anyhow!("Ferramenta local não encontrada: {tool}. Consulte o README")
-            }
-            _ => anyhow::Error::from(error).context(format!("Falha ao executar {tool}")),
-        })?;
-    let deadline = Instant::now() + timeout;
-    let result = (|| -> Result<_> {
+        }));
+    RunningProcess::start(command, input, timeout, limit)?.wait()
+}
+
+pub struct RunningProcess {
+    child: Child,
+    stdout: Option<File>,
+    stderr: File,
+    tool: String,
+    deadline: Instant,
+    limit: u64,
+    finished: bool,
+}
+
+impl RunningProcess {
+    pub fn configured(command: &mut Command, timeout: Duration, limit: u64) -> Result<Self> {
+        Self::start(command, None, timeout, limit)
+    }
+
+    fn start(
+        command: &mut Command,
+        input: Option<File>,
+        timeout: Duration,
+        limit: u64,
+    ) -> Result<Self> {
+        let stdout = tempfile::tempfile()?;
+        let stderr = tempfile::tempfile()?;
+        let tool = command.get_program().to_string_lossy().into_owned();
+        let child = command
+            .stdin(input.map_or_else(Stdio::null, Stdio::from))
+            .stdout(stdout.try_clone()?)
+            .stderr(stderr.try_clone()?)
+            .spawn()
+            .map_err(|error| match error.kind() {
+                ErrorKind::NotFound => {
+                    anyhow::anyhow!("Ferramenta local não encontrada: {tool}. Consulte o README")
+                }
+                _ => anyhow::Error::from(error).context(format!("Falha ao executar {tool}")),
+            })?;
+        Ok(Self {
+            child,
+            stdout: Some(stdout),
+            stderr,
+            tool,
+            deadline: Instant::now() + timeout,
+            limit,
+            finished: false,
+        })
+    }
+
+    pub fn poll(&mut self) -> Result<Option<File>> {
+        let stdout = self
+            .stdout
+            .as_ref()
+            .context("A saída do processo já foi lida")?;
+        let status = self.child.try_wait()?;
+        self.finished = status.is_some();
+        ensure!(
+            stdout.metadata()?.len() <= self.limit,
+            "A saída de {} excedeu o limite",
+            self.tool
+        );
+        ensure!(
+            self.stderr.metadata()?.len() <= 4 * 1024 * 1024,
+            "A saída de diagnóstico de {} excedeu o limite",
+            self.tool
+        );
+        let Some(status) = status else {
+            ensure!(
+                Instant::now() < self.deadline,
+                "{} excedeu o tempo de processamento",
+                self.tool
+            );
+            return Ok(None);
+        };
+        if !status.success() {
+            self.stderr.rewind()?;
+            let mut details = Vec::new();
+            (&mut self.stderr).take(2048).read_to_end(&mut details)?;
+            bail!(
+                "Falha em {}: {}",
+                self.tool,
+                String::from_utf8_lossy(&details).trim()
+            );
+        }
+        let mut stdout = self
+            .stdout
+            .take()
+            .context("A saída do processo já foi lida")?;
+        stdout.rewind()?;
+        Ok(Some(stdout))
+    }
+
+    pub fn wait(mut self) -> Result<File> {
         loop {
-            ensure!(
-                stdout.metadata()?.len() <= limit,
-                "A saída de {tool} excedeu o limite"
-            );
-            ensure!(
-                stderr.metadata()?.len() <= 4 * 1024 * 1024,
-                "A saída de diagnóstico de {tool} excedeu o limite"
-            );
-            if let Some(status) = child.try_wait()? {
-                break Ok(status);
+            if let Some(output) = self.poll()? {
+                return Ok(output);
             }
-            ensure!(
-                Instant::now() < deadline,
-                "{tool} excedeu o tempo de processamento"
-            );
             std::thread::sleep(Duration::from_millis(25));
         }
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
     }
-    if !result?.success() {
-        stderr.rewind()?;
-        let mut details = Vec::new();
-        stderr.take(2048).read_to_end(&mut details)?;
-        bail!(
-            "Falha em {tool}: {}",
-            String::from_utf8_lossy(&details).trim()
-        );
+}
+
+impl Drop for RunningProcess {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
-    stdout.rewind()?;
-    Ok(stdout)
 }
 
 pub fn available(tool: &str, flag: &str) -> bool {
@@ -103,8 +163,8 @@ mod tests {
     fn subprocess_receives_only_allowed_environment() {
         let mut output = run(
             Command::new("/bin/sh")
-                .args(["-c", "if printenv LOCAL_NOTEBOOK_TEST_SECRET >/dev/null; then printf inherited; else printf unset; fi"])
-                .env("LOCAL_NOTEBOOK_TEST_SECRET", "private"),
+                .args(["-c", "if printenv LOCAL_LLM_NOTEBOOK_TEST_SECRET >/dev/null; then printf inherited; else printf unset; fi"])
+                .env("LOCAL_LLM_NOTEBOOK_TEST_SECRET", "private"),
             Duration::from_secs(2),
             1024,
         )

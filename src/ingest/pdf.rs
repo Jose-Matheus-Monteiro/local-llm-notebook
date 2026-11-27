@@ -1,11 +1,11 @@
-use super::ocr::{language, normalized, ocr_png};
+use super::ocr::{normalized, ocr_png};
 use crate::model::{Extraction, ExtractionMethod, MAX_TEXT, OcrStats, Section};
 use crate::platform::{
     files::read_text,
     process::{available, run, run_with_input},
 };
+use crate::settings::{IndexSettings, PdfOcr};
 use anyhow::{Result, bail, ensure};
-use std::env;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -54,7 +54,7 @@ fn render_page(
     Ok(image)
 }
 
-pub fn sections(path: &Path) -> Result<Extraction> {
+pub fn sections(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
     let raw = read_text(run(
         Command::new("pdftotext")
             .args(["-enc", "UTF-8"])
@@ -68,14 +68,11 @@ pub fn sections(path: &Path) -> Result<Extraction> {
         .unwrap_or(&raw)
         .split('\u{c}')
         .collect();
-    let mode = env::var("LOCAL_NOTEBOOK_PDF_OCR").unwrap_or_else(|_| "auto".into());
-    ensure!(
-        matches!(mode.as_str(), "auto" | "all" | "off"),
-        "LOCAL_NOTEBOOK_PDF_OCR deve ser auto, all ou off"
-    );
-    let use_ocr = mode == "all" || (mode == "auto" && available("tesseract", "--version"));
+    let mode = settings.pdf_ocr;
+    let use_ocr =
+        mode == PdfOcr::All || (mode == PdfOcr::Auto && available("tesseract", "--version"));
     let mut image_pages = std::collections::HashSet::new();
-    if use_ocr && mode == "auto" {
+    if use_ocr && mode == PdfOcr::Auto {
         let images = read_text(run(
             Command::new("pdfimages").arg("-list").arg(path),
             Duration::from_secs(60),
@@ -92,7 +89,7 @@ pub fn sections(path: &Path) -> Result<Extraction> {
     let page_count = pages.len();
     let mut native_pages = 0;
     let mut ocr = use_ocr.then(|| OcrStats {
-        language: language(),
+        language: settings.ocr_languages.clone(),
         scanned: 0,
         with_text: 0,
     });
@@ -102,7 +99,7 @@ pub fn sections(path: &Path) -> Result<Extraction> {
         bytes += native.len() as u64;
         sections.push(Section::text(native.to_owned(), Some(page)));
         if let Some(stats) = &mut ocr
-            && (mode == "all" || native.trim().is_empty() || image_pages.contains(&page))
+            && (mode == PdfOcr::All || native.trim().is_empty() || image_pages.contains(&page))
         {
             let recognized = ocr_png(
                 &render_page(path, None, page, 2200, 16 * 1024 * 1024)?,
@@ -130,7 +127,7 @@ pub fn sections(path: &Path) -> Result<Extraction> {
         if use_ocr {
             sections.push(Section::text("PDF sem texto reconhecível.".into(), Some(1)));
             used_placeholder = true;
-        } else if mode != "off" {
+        } else if mode != PdfOcr::Off {
             bail!("O PDF precisa de OCR. Instale Tesseract e indexe novamente");
         }
     }
@@ -139,7 +136,7 @@ pub fn sections(path: &Path) -> Result<Extraction> {
         method: ExtractionMethod::Pdf {
             pages: page_count,
             native_pages,
-            ocr_mode: mode,
+            ocr_mode: mode.as_str().to_owned(),
             ocr,
         },
         used_placeholder,

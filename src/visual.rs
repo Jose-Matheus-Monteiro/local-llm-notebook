@@ -1,5 +1,5 @@
 use crate::ingest::{av::frame, pdf::render_page_from};
-use crate::model::{Kind, MAX_IMAGE, MAX_MEDIA_MS, Visual};
+use crate::model::{Kind, MAX_IMAGE, MAX_MEDIA_MS, Visual, is_web_address};
 use crate::platform::files;
 use crate::store::Notebook;
 use anyhow::{Context, Result, bail, ensure};
@@ -13,6 +13,10 @@ pub fn open(
     page: Option<usize>,
     at: Option<u64>,
 ) -> Result<Visual> {
+    ensure!(
+        !is_web_address(path),
+        "Links indexados podem ser consultados como texto na busca"
+    );
     ensure!(
         notebook.contains_document(path)?,
         "Use o caminho exato de um arquivo retornado na busca"

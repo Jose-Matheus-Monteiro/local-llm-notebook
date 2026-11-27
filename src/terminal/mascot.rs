@@ -1,3 +1,4 @@
+use crate::platform::environment;
 use std::time::Duration;
 
 pub(crate) const FRAME_TIME: Duration = Duration::from_millis(120);
@@ -41,7 +42,7 @@ impl Portrait {
 }
 
 pub(crate) fn motion_enabled() -> bool {
-    std::env::var_os("LOCAL_NOTEBOOK_NO_ANIMATION").is_none_or(|value| value != "1")
+    environment::value("LOCAL_LLM_NOTEBOOK_NO_ANIMATION").is_none_or(|value| value != "1")
         && !std::env::var_os("TERM").is_some_and(|term| term == "dumb")
 }
 

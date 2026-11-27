@@ -3,11 +3,13 @@ mod chunks;
 mod ocr;
 pub(crate) mod pdf;
 mod subtitles;
+pub(crate) mod web;
 
 use crate::model::{Extraction, ExtractionMethod, Kind, Section};
 use crate::platform::files::{self, read_text};
+use crate::settings::IndexSettings;
 use anyhow::{Context, Result, ensure};
-pub use chunks::{CHUNK_SIZE, OVERLAP, chunks};
+pub use chunks::chunks;
 use std::fs::File;
 use std::path::Path;
 use zip::ZipArchive;
@@ -39,13 +41,13 @@ fn docx_text(file: File) -> Result<(String, usize)> {
     Ok((paragraphs.join("\n"), paragraphs.len()))
 }
 
-pub fn extract(path: &Path) -> Result<Extraction> {
+pub fn extract(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
     let kind = Kind::from_path(path).context("Formato de arquivo não suportado")?;
     files::check_source(path, kind)?;
     match kind {
-        Kind::Pdf => pdf::sections(path),
-        Kind::Image => ocr::image_sections(path),
-        Kind::Audio | Kind::Video => av::sections(path, kind),
+        Kind::Pdf => pdf::sections(path, settings),
+        Kind::Image => ocr::image_sections(path, &settings.ocr_languages),
+        Kind::Audio | Kind::Video => av::sections(path, kind, settings),
         Kind::Docx => {
             let (text, paragraphs) = docx_text(File::open(path)?)?;
             Ok(Extraction {

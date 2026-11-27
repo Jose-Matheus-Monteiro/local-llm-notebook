@@ -1,0 +1,275 @@
+mod view;
+
+pub(super) use view::draw;
+
+use crate::platform::{environment, files::input_path};
+use crate::settings::{
+    ASR_LANG_ENV, IndexSettings, OCR_LANG_ENV, PDF_OCR_ENV, PdfOcr, WHISPER_MODEL_ENV,
+};
+use crate::store::Notebook;
+use anyhow::{Context, Result};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy)]
+enum Field {
+    PdfOcr,
+    OcrLanguages,
+    SpeechLanguage,
+    WhisperModel,
+    ChunkSize,
+    ChunkOverlap,
+    VideoOcr,
+    VideoInterval,
+}
+
+const FIELDS: [Field; 8] = [
+    Field::PdfOcr,
+    Field::OcrLanguages,
+    Field::SpeechLanguage,
+    Field::WhisperModel,
+    Field::ChunkSize,
+    Field::ChunkOverlap,
+    Field::VideoOcr,
+    Field::VideoInterval,
+];
+const INPUT_LIMIT: usize = 16384;
+
+impl Field {
+    fn label(self) -> &'static str {
+        match self {
+            Self::PdfOcr => "OCR de PDF",
+            Self::OcrLanguages => "Idiomas do OCR",
+            Self::SpeechLanguage => "Idioma da fala",
+            Self::WhisperModel => "Modelo Whisper",
+            Self::ChunkSize => "Tamanho dos trechos",
+            Self::ChunkOverlap => "Sobreposição",
+            Self::VideoOcr => "OCR de vídeo",
+            Self::VideoInterval => "Intervalo de vídeo",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::PdfOcr => {
+                "Auto analisa páginas vazias ou com imagens quando o Tesseract está disponível. All analisa todas as páginas e pode demorar mais. Off usa só o texto nativo. Reindexe os PDFs afetados."
+            }
+            Self::OcrLanguages => {
+                "Use os idiomas instalados no Tesseract, como por ou por+eng. Isso altera o texto reconhecido em imagens, PDFs e quadros de vídeo. Reindexe os arquivos que passaram por OCR."
+            }
+            Self::SpeechLanguage => {
+                "Auto detecta o idioma. Use um código como pt para fixar português. Isso altera a transcrição da fala. Reindexe áudios e vídeos com fala."
+            }
+            Self::WhisperModel => {
+                "Informe o caminho de um modelo GGML local para transcrição. Vazio procura base e depois tiny no diretório de dados. Modelos maiores tendem a exigir mais memória. Reindexe áudios e vídeos com fala."
+            }
+            Self::ChunkSize => {
+                "Limite de 256 a 4.000 caracteres por trecho. Menores localizam passagens mais específicas, enquanto maiores levam mais contexto. Reindexe os arquivos para dividir o texto novamente."
+            }
+            Self::ChunkOverlap => {
+                "Caracteres repetidos entre trechos vizinhos para preservar contexto na divisão. Aceita 0 até um valor menor que metade do trecho. Mais sobreposição pode aumentar o índice. Reindexe os arquivos para aplicar."
+            }
+            Self::VideoOcr => {
+                "Extrai texto visível em quadros com o Tesseract. Desligar pode acelerar a importação, e a transcrição da fala continua. Reindexe os vídeos afetados."
+            }
+            Self::VideoInterval => {
+                "Intervalo mínimo de 5 a 300 segundos entre quadros. Um intervalo menor pode captar textos que mudam rápido. O limite de 36 quadros pode aumentar o intervalo efetivo. Reindexe os vídeos afetados."
+            }
+        }
+    }
+
+    fn environment(self) -> Option<String> {
+        let key = match self {
+            Self::PdfOcr => PDF_OCR_ENV,
+            Self::OcrLanguages => OCR_LANG_ENV,
+            Self::SpeechLanguage => ASR_LANG_ENV,
+            Self::WhisperModel => WHISPER_MODEL_ENV,
+            _ => return None,
+        };
+        let (name, value) = environment::configured(key)?;
+        (matches!(self, Self::WhisperModel) || value.to_str().is_some()).then_some(name)
+    }
+
+    fn value(self, settings: &IndexSettings) -> String {
+        match self {
+            Self::PdfOcr => settings.pdf_ocr.as_str().to_owned(),
+            Self::OcrLanguages => settings.ocr_languages.clone(),
+            Self::SpeechLanguage => settings.asr_language.clone(),
+            Self::WhisperModel => settings
+                .whisper_model
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            Self::ChunkSize => settings.chunk_size.to_string(),
+            Self::ChunkOverlap => settings.chunk_overlap.to_string(),
+            Self::VideoOcr => if settings.video_ocr {
+                "Ligado"
+            } else {
+                "Desligado"
+            }
+            .to_owned(),
+            Self::VideoInterval => settings.video_interval_secs.to_string(),
+        }
+    }
+
+    fn display(self, settings: &IndexSettings) -> String {
+        let value = self.value(settings);
+        if matches!(self, Self::WhisperModel) && value.is_empty() {
+            "Automático".to_owned()
+        } else {
+            value
+        }
+    }
+
+    fn edit(self, settings: &mut IndexSettings, value: &str) -> Result<()> {
+        match self {
+            Self::OcrLanguages => settings.ocr_languages = value.to_owned(),
+            Self::SpeechLanguage => settings.asr_language = value.to_owned(),
+            Self::WhisperModel => {
+                settings.whisper_model = if value.is_empty() {
+                    None
+                } else {
+                    Some(std::path::absolute(input_path(PathBuf::from(value)))?)
+                };
+            }
+            Self::ChunkSize => {
+                settings.chunk_size = value.parse().context("Informe um número de caracteres.")?
+            }
+            Self::ChunkOverlap => {
+                settings.chunk_overlap =
+                    value.parse().context("Informe um número de caracteres.")?
+            }
+            Self::VideoInterval => {
+                settings.video_interval_secs =
+                    value.parse().context("Informe o intervalo em segundos.")?
+            }
+            Self::PdfOcr | Self::VideoOcr => return Ok(()),
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct SettingsScreen {
+    saved: IndexSettings,
+    draft: IndexSettings,
+    environment: IndexSettings,
+    selected: usize,
+    editing: Option<String>,
+    message: String,
+    has_error: bool,
+    detail_scroll: u16,
+    detail_height: u16,
+}
+
+impl SettingsScreen {
+    pub(super) fn new(saved: IndexSettings) -> Result<Self> {
+        Ok(Self {
+            draft: saved.clone(),
+            environment: saved.clone().with_environment()?,
+            saved,
+            selected: 0,
+            editing: None,
+            message: String::new(),
+            has_error: false,
+            detail_scroll: 0,
+            detail_height: 1,
+        })
+    }
+
+    pub(super) fn paste(&mut self, text: &str) {
+        if let Some(value) = &mut self.editing {
+            for ch in text.chars().filter(|ch| !ch.is_control()) {
+                if value.len() + ch.len_utf8() > INPUT_LIMIT {
+                    break;
+                }
+                value.push(ch);
+            }
+        }
+    }
+
+    pub(super) fn key(&mut self, key: KeyEvent, notebook: &Notebook, has_documents: bool) -> bool {
+        let field = FIELDS[self.selected];
+        if let Some(value) = &mut self.editing {
+            match key.code {
+                KeyCode::Esc => self.editing = None,
+                KeyCode::Enter => match field.edit(&mut self.draft, value.trim()) {
+                    Ok(()) => {
+                        self.editing = None;
+                        self.message.clear();
+                    }
+                    Err(error) => self.notify(error.to_string(), true),
+                },
+                KeyCode::Backspace => {
+                    value.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    value.clear()
+                }
+                KeyCode::Char(ch)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && value.len() + ch.len_utf8() <= INPUT_LIMIT
+                        && !ch.is_control() =>
+                {
+                    value.push(ch);
+                }
+                _ => (),
+            }
+            return false;
+        }
+        let selected_before = self.selected;
+        match key.code {
+            KeyCode::Esc => return true,
+            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down => self.selected = (self.selected + 1).min(FIELDS.len() - 1),
+            KeyCode::Home => self.selected = 0,
+            KeyCode::End => self.selected = FIELDS.len() - 1,
+            KeyCode::PageUp => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(self.detail_height)
+            }
+            KeyCode::PageDown => {
+                self.detail_scroll = self.detail_scroll.saturating_add(self.detail_height)
+            }
+            KeyCode::Enter if field.environment().is_none() => {
+                self.message.clear();
+                self.detail_scroll = 0;
+                match field {
+                    Field::PdfOcr => {
+                        self.draft.pdf_ocr = match self.draft.pdf_ocr {
+                            PdfOcr::Auto => PdfOcr::All,
+                            PdfOcr::All => PdfOcr::Off,
+                            PdfOcr::Off => PdfOcr::Auto,
+                        };
+                    }
+                    Field::VideoOcr => self.draft.video_ocr = !self.draft.video_ocr,
+                    _ => self.editing = Some(field.value(&self.draft)),
+                }
+            }
+            KeyCode::Char('s') if self.draft != self.saved => {
+                match notebook.save_index_settings(&self.saved, &self.draft) {
+                    Ok(()) => {
+                        self.saved = self.draft.clone();
+                        let message = if has_documents {
+                            "Salvo. Reindexe os arquivos afetados para aplicar as mudanças."
+                        } else {
+                            "Salvo. Os ajustes valem para a próxima importação."
+                        };
+                        self.notify(message.to_owned(), false);
+                    }
+                    Err(error) => self.notify(error.to_string(), true),
+                }
+            }
+            _ => (),
+        }
+        if self.selected != selected_before {
+            self.detail_scroll = 0;
+        }
+        false
+    }
+
+    fn notify(&mut self, message: String, has_error: bool) {
+        self.message = message;
+        self.has_error = has_error;
+    }
+}

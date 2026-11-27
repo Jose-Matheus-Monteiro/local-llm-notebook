@@ -4,9 +4,11 @@ mod ingest;
 mod mcp;
 mod model;
 mod platform;
+mod settings;
 mod store;
 mod terminal;
 mod tui;
+mod update;
 mod visual;
 
 use std::process::ExitCode;

@@ -3,17 +3,17 @@ mod view;
 
 pub(super) use view::draw;
 
+use crate::model::ImportSource;
 use crate::model::{ImportProgress, ImportReport};
 use crate::store::Notebook;
 use crate::terminal::indexing::ImportJob;
 use crossterm::event::KeyCode;
-use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 pub(super) struct ImportScreen {
     pub(super) visible: bool,
-    source: PathBuf,
+    source: ImportSource,
     job: Option<ImportJob>,
     started: Instant,
     ended_after: Option<Duration>,
@@ -26,7 +26,7 @@ pub(super) struct ImportScreen {
 }
 
 impl ImportScreen {
-    pub(super) fn start(notebook: Notebook, source: PathBuf) -> Self {
+    pub(super) fn start(notebook: Notebook, source: ImportSource) -> Self {
         Self {
             visible: true,
             job: Some(ImportJob::start(notebook, vec![source.clone()])),

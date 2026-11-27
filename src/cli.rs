@@ -1,7 +1,11 @@
-use crate::model::{DEFAULT_LIMIT, ImportOutcome, MAX_RESULTS};
+use crate::model::{DEFAULT_LIMIT, ImportOutcome, ImportSource, MAX_RESULTS};
 use crate::platform::files::{default_db, input_path};
 use crate::terminal::{file_label, heading, indexing, one_line, readable, styled};
-use crate::{agents, mcp, store::Notebook, tui};
+use crate::{
+    agents, mcp,
+    store::{Catalog, Notebook},
+    tui, update,
+};
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand, builder::Styles, builder::styling::AnsiColor};
 use std::io::{self, IsTerminal, Write};
@@ -19,6 +23,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Atualiza para a última versão estável publicada.
+    Update {
+        /// Verifica se há uma versão mais recente, sem instalar.
+        #[arg(long)]
+        check: bool,
+    },
     /// Abre o painel interativo.
     #[command(visible_alias = "ui")]
     Start,
@@ -28,16 +38,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Indexa arquivos ou pastas recursivamente.
+    /// Consulta ou altera o escopo salvo da busca e do MCP.
+    Scope {
+        #[command(subcommand)]
+        command: ScopeCommand,
+    },
+    /// Indexa arquivos, pastas recursivamente ou links públicos.
     Ingest {
-        #[arg(required = true, value_name = "CAMINHO")]
+        #[arg(required = true, value_name = "CAMINHO_OU_URL")]
         paths: Vec<PathBuf>,
     },
     /// Lista os documentos do caderno.
     List,
-    /// Remove do índice as referências a um documento.
+    /// Remove do índice as referências a um documento ou link.
     Remove {
-        #[arg(value_name = "ARQUIVO")]
+        #[arg(value_name = "CAMINHO_OU_URL")]
         path: PathBuf,
     },
     /// Busca trechos por palavras-chave.
@@ -50,9 +65,25 @@ enum Command {
         /// Emite somente JSON.
         #[arg(long)]
         json: bool,
+        /// Restringe esta busca a um caderno permitido pelo escopo atual.
+        #[arg(long, value_name = "NOME_OU_ID")]
+        notebook: Option<String>,
     },
     /// Executa o MCP via entrada e saída padrão.
     Mcp,
+}
+
+#[derive(Subcommand)]
+enum ScopeCommand {
+    /// Mostra o escopo salvo.
+    Show,
+    /// Lista os cadernos e seus IDs para escolher um escopo.
+    List,
+    /// Salva "all" ou o nome/ID de um caderno.
+    Set {
+        #[arg(value_name = "ALL_OU_CADERNO")]
+        target: String,
+    },
 }
 
 fn help_style() -> Styles {
@@ -70,13 +101,17 @@ pub fn run() -> Result<bool> {
         return Ok(true);
     }
     let command = cli.command.unwrap_or(Command::Start);
-    let db = cli.db.map(input_path).map_or_else(default_db, Ok)?;
-    let notebook = Notebook::new(db)?;
+    let manage_catalog = cli.db.is_none();
+    let notebook = || {
+        let db = cli.db.map(input_path).map_or_else(default_db, Ok)?;
+        Notebook::new(db)
+    };
     match command {
-        Command::Mcp => mcp::run(notebook)?,
+        Command::Update { check } => update::run(check)?,
+        Command::Mcp => mcp::run(notebook()?, manage_catalog)?,
         Command::Start => {
             ensure!(interactive, "A interface interativa precisa de um terminal");
-            tui::run(notebook)?;
+            tui::run(notebook()?, manage_catalog)?;
         }
         Command::Agents { json } => {
             let agents = agents::connected()?;
@@ -101,8 +136,12 @@ pub fn run() -> Result<bool> {
         }
         Command::Ingest { paths } => {
             heading("INDEXAÇÃO");
-            let paths = paths.into_iter().map(input_path).collect::<Vec<_>>();
-            let report = indexing::run_cli(notebook, paths)?;
+            let sources = paths
+                .into_iter()
+                .map(input_path)
+                .map(ImportSource::from)
+                .collect();
+            let report = indexing::run_cli(notebook()?, sources)?;
             for item in &report.entries {
                 if let ImportOutcome::Indexed(ref stats) = item.outcome {
                     println!(
@@ -125,7 +164,7 @@ pub fn run() -> Result<bool> {
             return Ok(report.failed == 0);
         }
         Command::List => {
-            let documents = notebook.list()?;
+            let documents = notebook()?.list()?;
             heading("BIBLIOTECA");
             for item in &documents {
                 println!(
@@ -135,11 +174,11 @@ pub fn run() -> Result<bool> {
                 );
             }
             if documents.is_empty() {
-                println!("Nenhum documento indexado. Use local-notebook ingest CAMINHO.");
+                println!("Nenhum documento indexado. Use local-llm-notebook ingest CAMINHO.");
             }
         }
         Command::Remove { path } => {
-            let count = notebook.remove(&input_path(path))?;
+            let count = notebook()?.remove(&ImportSource::from(input_path(path)))?;
             if count == 0 {
                 println!("Documento não encontrado no índice.");
             } else {
@@ -149,8 +188,44 @@ pub fn run() -> Result<bool> {
                 );
             }
         }
-        Command::Search { query, limit, json } => {
-            let results = notebook.search(&query, limit)?;
+        Command::Scope { command } => {
+            ensure!(
+                manage_catalog,
+                "O escopo do catálogo é configurado sem --db."
+            );
+            let catalog = Catalog::discover(notebook()?)?;
+            match command {
+                ScopeCommand::Show => println!(
+                    "{}",
+                    one_line(&catalog.search_scope()?.label(&catalog.list()?))
+                ),
+                ScopeCommand::List => {
+                    for record in catalog.list()? {
+                        println!("{}  {}", record.id(), one_line(&record.name));
+                    }
+                }
+                ScopeCommand::Set { target } => {
+                    let scope = catalog.resolve_scope(target.trim())?;
+                    catalog.save_search_scope(&scope)?;
+                    println!(
+                        "Escopo salvo · {}",
+                        one_line(&scope.label(&catalog.list()?))
+                    );
+                }
+            }
+        }
+        Command::Search {
+            query,
+            limit,
+            json,
+            notebook: selector,
+        } => {
+            let results = if manage_catalog {
+                Catalog::discover(notebook()?)?.search(&query, limit, selector.as_deref())?
+            } else {
+                ensure!(selector.is_none(), "Use --notebook sem --db.");
+                notebook()?.search(&query, limit)?
+            };
             if json {
                 let mut stdout = io::stdout().lock();
                 serde_json::to_writer(&mut stdout, &results)?;
@@ -165,7 +240,11 @@ pub fn run() -> Result<bool> {
                     styled(&title, "1;96"),
                     styled(&result.location(), "90")
                 );
-                println!("    {}", one_line(&result.path));
+                if let Some(notebook) = &result.notebook {
+                    println!("    {} · {}", one_line(notebook), one_line(&result.path));
+                } else {
+                    println!("    {}", one_line(&result.path));
+                }
                 for line in readable(&result.text).lines() {
                     println!("    {line}");
                 }

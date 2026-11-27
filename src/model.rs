@@ -1,8 +1,12 @@
 mod extraction;
+mod source;
 
-pub use extraction::{Extraction, ExtractionMethod, IndexedStats, OcrStats, SpeechStats};
+pub use extraction::{
+    Extraction, ExtractionMethod, IndexedStats, IndexedWeb, OcrStats, SpeechStats,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
+pub use source::{ImportSource, is_web_address};
 use std::path::Path;
 
 pub const DEFAULT_LIMIT: u32 = 5;
@@ -87,6 +91,10 @@ pub fn timestamp(ms: u64) -> String {
 #[derive(Serialize, JsonSchema)]
 pub struct SearchResult {
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notebook: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notebook_id: Option<String>,
     pub page: Option<usize>,
     pub line_start: Option<u64>,
     pub line_end: Option<u64>,
@@ -109,7 +117,12 @@ impl SearchResult {
                 format!("{}–{}", timestamp(start), timestamp(end))
             };
         }
-        let unit = match Kind::from_path(Path::new(&self.path)) {
+        let kind = if is_web_address(&self.path) {
+            None
+        } else {
+            Kind::from_path(Path::new(&self.path))
+        };
+        let unit = match kind {
             Some(Kind::Docx) => "Parágrafos",
             Some(Kind::Image) => "Linhas OCR",
             _ => "Linhas",
@@ -176,7 +189,7 @@ pub enum ImportProgress {
     #[default]
     Discovering,
     Indexing {
-        path: std::path::PathBuf,
+        path: ImportSource,
         completed: usize,
         total: usize,
     },

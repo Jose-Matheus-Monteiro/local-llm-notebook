@@ -1,4 +1,3 @@
-use crate::ingest::{CHUNK_SIZE, OVERLAP};
 use crate::model::{ExtractionMethod, ImportOutcome, IndexedStats, Kind, timestamp};
 use crate::terminal::{file_label, one_line};
 
@@ -26,7 +25,15 @@ fn indexed(stats: &IndexedStats) -> Vec<String> {
         ),
         String::new(),
     ];
+    if let Some(web) = &stats.web {
+        if let Some(title) = &web.title {
+            lines.push(format!("Título · {}", one_line(title)));
+        }
+        lines.push(format!("Origem web · {}", web.media_type));
+        lines.push(format!("URL final · {}", one_line(&web.final_url)));
+    }
     match &stats.method {
+        ExtractionMethod::WebText => lines.push("Extração · texto da página".to_owned()),
         ExtractionMethod::Text { lines: count } => {
             lines.push(format!("Extração · texto UTF-8 · {count} linha(s)"));
         }
@@ -69,15 +76,17 @@ fn indexed(stats: &IndexedStats) -> Vec<String> {
         ExtractionMethod::Media {
             kind,
             duration_ms,
+            video_ocr_enabled,
+            video_interval_ms,
             speech,
             ocr,
         } => {
-            let kind = if *kind == Kind::Video {
+            let kind_label = if *kind == Kind::Video {
                 "vídeo"
             } else {
                 "áudio"
             };
-            lines.push(format!("Extração · {kind} via FFmpeg"));
+            lines.push(format!("Extração · {kind_label} via FFmpeg"));
             lines.push(format!("Duração da mídia · {}", timestamp(*duration_ms)));
             if let Some(speech) = speech {
                 let model = file_label(&speech.model.to_string_lossy());
@@ -93,6 +102,14 @@ fn indexed(stats: &IndexedStats) -> Vec<String> {
                 lines.push(format!("Quadros analisados · {}", ocr.scanned));
                 lines.push(format!("Quadros com texto aproveitado · {}", ocr.with_text));
             }
+            if let Some(interval) = video_interval_ms {
+                lines.push(format!(
+                    "Intervalo efetivo de OCR · {:.1} s",
+                    *interval as f64 / 1000.0
+                ));
+            } else if *kind == Kind::Video && !video_ocr_enabled {
+                lines.push("OCR de vídeo · desligado".to_owned());
+            }
         }
     }
     if stats.used_placeholder {
@@ -101,7 +118,10 @@ fn indexed(stats: &IndexedStats) -> Vec<String> {
     lines.extend([
         String::new(),
         "Busca local · SQLite FTS5 / BM25".to_owned(),
-        format!("Trechos · até {CHUNK_SIZE} caracteres · sobreposição de {OVERLAP}"),
+        format!(
+            "Trechos · até {} caracteres · sobreposição de {}",
+            stats.chunk_size, stats.chunk_overlap
+        ),
     ]);
     lines
 }

@@ -7,7 +7,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
-const BIN: &str = env!("CARGO_BIN_EXE_local-notebook");
+const BIN: &str = env!("CARGO_BIN_EXE_local-llm-notebook");
 
 struct Client {
     child: Child,

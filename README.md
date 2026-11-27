@@ -1,6 +1,6 @@
 <div align="center">
 
-# Local Notebook
+# local-llm-notebook
 
 **Pesquise seus arquivos no terminal e use os trechos como contexto para a sua IA.**
 
@@ -13,15 +13,22 @@
 
 </div>
 
-![Painel do Local Notebook mostrando uma busca por reembolso, a lista de resultados e a prévia da fonte](docs/terminal.png)
+![Painel do local-llm-notebook mostrando uma busca por reembolso, a lista de resultados e a prévia da fonte](docs/terminal.png)
 
-O **Local Notebook** cria um índice pesquisável de documentos, imagens, áudio e vídeo. A busca devolve o trecho e sua localização, como uma página de PDF ou o tempo de uma fala em vídeo. Use o painel para explorar o acervo ou conecte agentes como Codex, Claude Code e OpenCode por **MCP via `stdio`**.
+O **local-llm-notebook** cria um índice pesquisável de documentos, imagens, áudio, vídeo e links públicos. A busca devolve o trecho e sua fonte, como uma página de PDF, o tempo de uma fala ou o endereço de uma página web. Use o painel para explorar o acervo ou conecte agentes como Codex, Claude Code e OpenCode por **MCP via `stdio`**.
 
 ## Instalação
 
 ### Instalação completa no Ubuntu e Debian
 
-Na raiz do repositório clonado, rode o comando abaixo.
+Para instalar sem clonar o repositório, baixe e execute o instalador.
+
+```bash
+curl -fsSLo local-llm-notebook-install.sh https://raw.githubusercontent.com/Jose-Matheus-Monteiro/local-llm-notebook/main/install.sh
+bash local-llm-notebook-install.sh
+```
+
+Se já tiver o repositório clonado, rode o instalador na raiz do projeto.
 
 ```bash
 bash ./install.sh
@@ -32,8 +39,10 @@ O instalador prepara Rust e Cargo quando necessário, instala Poppler, Tesseract
 Depois de instalar, abra um novo terminal em qualquer pasta e execute o comando abaixo.
 
 ```bash
-local-notebook start
+local-llm-notebook start
 ```
+
+Ao atualizar uma instalação anterior, execute o instalador a partir do repositório e aponte o cliente MCP para o novo executável. Os cadernos existentes são aproveitados automaticamente. As variáveis com o prefixo anterior continuam aceitas, com prioridade para `LOCAL_LLM_NOTEBOOK_*`.
 
 ### Instalação manual com Cargo
 
@@ -41,22 +50,36 @@ Tenha **Rust estável 1.89 ou mais recente**, **Cargo**, **Git** e um **compilad
 
 ```bash
 cargo install --git https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.git --locked
-local-notebook --version
+local-llm-notebook --version
 ```
 
-Se já tiver clonado o projeto, instale a partir da raiz com `cargo install --path . --locked`. O Cargo normalmente instala o comando em `~/.cargo/bin`. Inclua essa pasta no `PATH` se o terminal não encontrar `local-notebook`.
+Se já tiver clonado o projeto, instale a partir da raiz com `cargo install --path . --locked`. O Cargo normalmente instala o comando em `~/.cargo/bin`. Inclua essa pasta no `PATH` se o terminal não encontrar `local-llm-notebook`.
 
 <details>
 <summary>Compilar e executar direto do repositório</summary>
 
 ```bash
 cargo build --release --locked
-./target/release/local-notebook start
+./target/release/local-llm-notebook start
 ```
 
-No Linux, você também pode copiar esse binário para `~/.local/bin` com `install -Dm755 ./target/release/local-notebook ~/.local/bin/local-notebook`.
+No Linux, você também pode copiar esse binário para `~/.local/bin` com `install -Dm755 ./target/release/local-llm-notebook ~/.local/bin/local-llm-notebook`.
 
 </details>
+
+### Atualizar o aplicativo
+
+O painel mostra a versão instalada no cabeçalho e verifica novas versões ao abrir. Se encontrar uma publicação mais recente, exibe **Sim** e **Não**. **Não** vem selecionado. Escolha **Sim** para instalar e reabrir o painel com a nova versão. Se a verificação falhar, o painel abre normalmente e a busca local continua disponível.
+
+Para atualizar pelo terminal, use o comando abaixo.
+
+```bash
+local-llm-notebook update
+```
+
+O comando consulta as tags estáveis `vX.Y.Z` no GitHub. Quando há uma versão mais recente, o Cargo baixa o código e compila com as dependências travadas daquela versão. O executável atual só é substituído depois da compilação e da conferência da versão. Use `local-llm-notebook update --check` para consultar sem instalar.
+
+O atualizador usa Git, Cargo e o compilador preparados pela instalação. Os índices, as configurações, os modelos e os pacotes do sistema permanecem na instalação existente. Reabra o painel e reinicie o cliente MCP para carregar a nova versão. Se a sua versão ainda não tiver o comando `update`, execute o instalador uma vez para recebê-lo.
 
 ### Requisitos por formato
 
@@ -64,6 +87,7 @@ TXT, Markdown, RST, CSV, TSV, LOG e DOCX funcionam com o binário instalado. Adi
 
 | Para trabalhar com | Instale |
 | --- | --- |
+| Links públicos | **curl** e certificados CA do sistema |
 | PDF com texto selecionável e prévia da página | **Poppler** (`pdftotext`, `pdfimages` e `pdftoppm`) |
 | Imagens e PDFs escaneados ou com capturas de tela | **Tesseract** e os modelos dos idiomas desejados |
 | Áudio e vídeo, incluindo transcrição | **FFmpeg** (`ffmpeg` e `ffprobe`), **Whisper.cpp** e um modelo Whisper |
@@ -87,25 +111,51 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=OFF
 cmake --build build --target whisper-cli --parallel
 sh models/download-ggml-model.sh base
 
-export LOCAL_NOTEBOOK_WHISPER_BIN="$PWD/build/bin/whisper-cli"
-export LOCAL_NOTEBOOK_WHISPER_MODEL="$PWD/models/ggml-base.bin"
+export LOCAL_LLM_NOTEBOOK_WHISPER_BIN="$PWD/build/bin/whisper-cli"
+export LOCAL_LLM_NOTEBOOK_WHISPER_MODEL="$PWD/models/ggml-base.bin"
 ```
 
-Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisper-cli` no diretório de dados da aplicação e depois no `PATH`. Na subpasta `models/`, ele prefere `ggml-base.bin` e usa `ggml-tiny.bin` quando o base não está disponível. `LOCAL_NOTEBOOK_ASR_LANG=pt` fixa português. O padrão é detectar o idioma. A transcrição roda localmente. [Documentação do Whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisper-cli` no diretório de dados da aplicação e depois no `PATH`. Na subpasta `models/`, ele prefere `ggml-base.bin` e usa `ggml-tiny.bin` quando o base não está disponível. `LOCAL_LLM_NOTEBOOK_ASR_LANG=pt` fixa português. O padrão é detectar o idioma. A transcrição roda localmente. [Documentação do Whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 
 </details>
 
 ## Como usar
 
 ```bash
-local-notebook ingest ./meus-documentos
-local-notebook search "prazo de reembolso"
-local-notebook start
+local-llm-notebook ingest ./meus-documentos
+local-llm-notebook search "prazo de reembolso"
+local-llm-notebook start
 ```
 
-O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para ver os agentes conectados. Use **`Tab`** para alternar entre as telas, **`↑` / `↓`** para navegar, **`PgUp` / `PgDn`** para rolar a prévia e **`q`** para sair.
+O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para focar os agentes conectados. Na Biblioteca, **Tab** e **Shift+Tab** alternam entre Cadernos, Documentos e Agentes MCP. O título com **`*`** indica qual painel recebe as setas. Use **PgUp/PgDn** para rolar a prévia ou a lista de sessões e **`q`** para sair. Na Busca, **Tab** volta à Biblioteca.
 
-O rato mascote, desenhado com pontos, corre da esquerda para a direita durante os 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_NOTEBOOK_NO_ANIMATION=1 local-notebook start` para ver a abertura com o mascote parado.
+O rato mascote, desenhado com pontos, corre da esquerda para a direita durante os 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_LLM_NOTEBOOK_NO_ANIMATION=1 local-llm-notebook start` para ver a abertura com o mascote parado.
+
+### Gerenciar cadernos
+
+No topo da **Biblioteca** ficam a lista de cadernos, o indicador **ativo** e os detalhes do caderno em foco. Pressione **←** para focar a lista, use **↑/↓** para conferir outro caderno e pressione **Enter** para abri-lo. **→** ou **Esc** volta aos documentos do caderno atual. Use **PgUp/PgDn** para rolar objetivos mais longos.
+
+Abra o painel com `local-llm-notebook start` e use **`b notebooks`** para abrir **Cadernos**. Use **`n`** para criar, **Enter** para abrir, **`e`** para editar nome e objetivo e **`d`** para excluir. Na edição, Enter passa do nome para o objetivo e salva ao confirmar o objetivo. Use **Esc** para voltar ou cancelar.
+
+Cada caderno tem seu próprio índice e configurações. Na lista, os detalhes mostram a data de criação, a última modificação, o objetivo e o caminho do banco. A data de modificação acompanha alterações de nome, objetivo ou configurações, bem como documentos indexados ou desindexados. O índice já existente aparece como **Principal**, com datas iniciais obtidas do arquivo do SQLite quando disponíveis.
+
+Ao confirmar a exclusão, o caderno sai da lista e todos os seus trechos e configurações são removidos. Os arquivos originais são preservados. Um marcador local impede que uma sessão com o caminho antigo volte a gravar nesse índice.
+
+O caderno marcado como **ativo** recebe as importações do painel. Os comandos `ingest`, `list` e `remove` usam o **Principal** por padrão. Para apontar diretamente a outro banco, copie o caminho em **Banco para --db**. O painel aberto com `--db` também trabalha diretamente com esse banco. Para gerenciar o catálogo, abra o painel sem `--db`.
+
+### Escopo da busca
+
+Por padrão, a busca do painel, da CLI e do MCP consulta **Todos os cadernos**. No painel, pressione **`s`**, selecione **Todos os cadernos** ou um caderno e pressione **Enter** para salvar. O escopo aparece no cabeçalho e vale para as próximas consultas, inclusive em uma sessão MCP já em execução. A busca informa o caderno de origem de cada trecho.
+
+```bash
+local-llm-notebook scope show
+local-llm-notebook scope list
+local-llm-notebook scope set "ROIT"
+local-llm-notebook scope set all
+local-llm-notebook search "rastreabilidade" --notebook "ROIT"
+```
+
+Use o ID de `scope list` quando houver nomes repetidos. `--notebook` limita uma consulta aos cadernos permitidos pelo escopo salvo. Se o caderno selecionado for excluído, escolha um novo escopo para voltar a receber resultados. Com `--db`, a busca usa o banco indicado. A troca de escopo aproveita os índices existentes.
 
 Ao confirmar um caminho de importação, o painel abre uma tela com a barra de progresso, o arquivo atual e os totais de arquivos indexados, trechos, falhas e remoções. Selecione um item com **`↑` / `↓`** para ver o caminho e o resultado. O relatório permanece aberto ao terminar. Pressione **`Esc`** para voltar. Se voltar durante a importação, ela continua em segundo plano e **`i`** reabre o relatório. No terminal, `ingest` exibe o resumo direto quando termina antes da primeira atualização de progresso.
 
@@ -113,15 +163,29 @@ Os detalhes do arquivo mostram tamanho, duração do processamento, quantidade d
 
 **Para atualizar uma pasta, execute `ingest` no mesmo caminho novamente.** A leitura é recursiva. Arquivos novos entram no índice, os existentes são atualizados e os removidos da pasta saem do índice. Se a extração de um arquivo falhar, sua versão anterior continua pesquisável.
 
+### Importar links públicos
+
+No painel, pressione **`i`**, cole a URL HTTP ou HTTPS e pressione **Enter**. Também é possível importar pela CLI.
+
+```bash
+local-llm-notebook ingest "https://example.org/"
+local-llm-notebook search "example"
+local-llm-notebook remove "https://example.org/"
+```
+
+São aceitas páginas HTML, links de texto simples e links diretos para PDF, com até **8 MiB** por resposta. O notebook faz uma requisição ao endereço público com `curl`. Em HTML, extrai o conteúdo principal quando presente e ignora elementos como scripts, navegação e rodapé. Páginas que exigem login ou carregam o texto somente via JavaScript precisam ser exportadas antes da importação.
+
+A URL informada identifica a fonte no índice e é retornada também pelo MCP. Reimportar o mesmo endereço atualiza os trechos. Se o download ou a extração falhar, a versão anterior fica disponível. Depois de importar, a busca usa os trechos locais. O notebook consulta o link informado e seus redirecionamentos, sem percorrer os links da página.
+
 | Comando | Uso |
 | --- | --- |
-| `local-notebook list` | Lista os arquivos indexados |
-| `local-notebook agents` | Mostra as sessões ativas do MCP; use `--json` para scripts |
-| `local-notebook search "termo" --limit 3` | Retorna até três trechos com fontes |
-| `local-notebook search "termo" --json` | Emite resultados JSON para scripts |
-| `local-notebook remove ./documento.pdf` | Retira o arquivo do índice e preserva o original |
-| `local-notebook --db ./projeto.sqlite3 ingest ./docs` | Indexa em um caderno separado |
-| `local-notebook --help` | Mostra os comandos e opções |
+| `local-llm-notebook list` | Lista os arquivos indexados |
+| `local-llm-notebook agents` | Mostra as sessões ativas do MCP; use `--json` para scripts |
+| `local-llm-notebook search "termo" --limit 3` | Retorna até três trechos com fontes |
+| `local-llm-notebook search "termo" --json` | Emite resultados JSON para scripts |
+| `local-llm-notebook remove ./documento.pdf` | Retira o arquivo do índice e preserva o original |
+| `local-llm-notebook --db ./projeto.sqlite3 ingest ./docs` | Indexa em um caderno separado |
+| `local-llm-notebook --help` | Mostra os comandos e opções |
 
 ### O que pode ser pesquisado
 
@@ -134,29 +198,35 @@ Os detalhes do arquivo mostram tamanho, duração do processamento, quantidade d
 | WAV, MP3, M4A, AAC, FLAC, OGG, Opus, WMA e AIFF | Fala transcrita e tempo no arquivo |
 | MP4, M4V, MOV, MKV, WebM, AVI, MPEG, WMV e M2TS | Fala transcrita e, com OCR, texto de quadros amostrados, com tempo no vídeo |
 
-Documentos e imagens aceitam até **32 MiB**. Áudio e vídeo aceitam até **2 GiB** e **4 horas**. A transcrição usa a primeira faixa de áudio. O OCR de vídeo usa até **36 quadros**, espaçados em pelo menos **30 segundos**.
-
-O OCR usa português e inglês. Altere com `LOCAL_NOTEBOOK_OCR_LANG`. `LOCAL_NOTEBOOK_PDF_OCR=auto` aplica OCR a páginas vazias ou com imagens quando o Tesseract está disponível. Use `all` em todas as páginas ou `off` para aproveitar apenas o texto selecionável. Reindexe os arquivos depois de habilitar OCR ou transcrição para incluir o conteúdo reconhecido.
+Documentos e imagens aceitam até **32 MiB**. Áudio e vídeo aceitam até **2 GiB** e **4 horas**. A transcrição usa a primeira faixa de áudio. O OCR de vídeo usa até **36 quadros**, com intervalo mínimo padrão de **30 segundos**.
 
 ### Ajustes de indexação local
 
-| Variável | Efeito |
-| --- | --- |
-| `LOCAL_NOTEBOOK_PDF_OCR` | `auto` por padrão, `all` para analisar todas as páginas ou `off` para usar só o texto nativo do PDF |
-| `LOCAL_NOTEBOOK_OCR_LANG` | Idiomas instalados do Tesseract, como `por`, `eng` ou `por+eng` |
-| `LOCAL_NOTEBOOK_ASR_LANG` | `auto` por padrão ou um idioma fixo da fala, como `pt` |
-| `LOCAL_NOTEBOOK_WHISPER_MODEL` | Caminho para o modelo local usado na transcrição de áudio e vídeo |
+Pressione **`c`** no painel para abrir **Configurações**. Use **↑/↓** para selecionar um ajuste e **PgUp/PgDn** para rolar a explicação. Pressione **Enter** para editar ou alternar, **`s`** para salvar e **Esc** para voltar. Durante a edição, **Ctrl+U** limpa o campo. As preferências ficam no SQLite do caderno e valem também para `ingest` com o mesmo banco. Use `--db` para manter ajustes diferentes em cadernos separados.
 
-O índice e a busca usam SQLite FTS5 com BM25, sem serviços pagos. Os trechos têm até 1.000 caracteres e sobreposição de 120, definidos no código. O modelo Whisper atua na transcrição. Para aplicar ajustes, inicie o painel com as variáveis desejadas e reindexe o material.
+| Ajuste | Padrão | Efeito e arquivos a reindexar |
+| --- | --- | --- |
+| OCR de PDF | `auto` | Analisa páginas vazias ou com imagens quando o Tesseract está disponível. `all` analisa todas as páginas. `off` usa só o texto nativo. Reindexe os PDFs afetados. |
+| Idiomas do OCR | `por+eng` | Escolhe os idiomas instalados no Tesseract. Reindexe imagens, PDFs e vídeos em que o OCR for usado. |
+| Idioma da fala | `auto` | Detecta o idioma ou aceita um código como `pt`. Reindexe áudios e vídeos com fala. |
+| Modelo Whisper | Automático | Escolhe um arquivo GGML local. Campo vazio procura `base` e depois `tiny` no diretório de dados. Reindexe áudios e vídeos com fala. |
+| Tamanho dos trechos | 1.000 caracteres | Aceita 256 a 4.000. Trechos menores dão retornos mais focados, e maiores carregam mais contexto. Reindexe os arquivos para aplicar. |
+| Sobreposição | 120 caracteres | Repete parte de um trecho no seguinte. Aceita zero ou um valor menor que a metade do tamanho do trecho. Valores maiores podem aumentar o índice. Reindexe os arquivos para aplicar. |
+| OCR de vídeo | Ligado | Lê o texto visível em quadros. A transcrição de fala continua disponível ao desligar. Reindexe os vídeos. |
+| Intervalo de vídeo | 30 segundos | Define o intervalo mínimo de 5 a 300 segundos. Em vídeos longos, a amostragem pode espaçar mais os quadros para respeitar o limite de 36. Reindexe os vídeos com OCR. |
+
+**Salvar não modifica os trechos existentes.** Reimporte o arquivo ou a pasta para aplicar os ajustes ao conteúdo já indexado. Se a extração falhar, os trechos antigos desse arquivo continuam pesquisáveis. Tudo roda localmente com SQLite FTS5 e BM25, e o Whisper atua na transcrição.
+
+As variáveis `LOCAL_LLM_NOTEBOOK_PDF_OCR`, `LOCAL_LLM_NOTEBOOK_OCR_LANG`, `LOCAL_LLM_NOTEBOOK_ASR_LANG` e `LOCAL_LLM_NOTEBOOK_WHISPER_MODEL` têm prioridade sobre as preferências salvas. A tela identifica esses valores como definidos pelo ambiente. Para editar um deles no caderno, abra o painel sem a variável correspondente.
 
 ## Conectar um agente
 
-Indexe seus arquivos primeiro. O agente inicia `local-notebook mcp` como subprocesso e conversa por entrada e saída padrão, sem abrir uma porta de rede. O agente usa o modelo que você configurar nele para interpretar os resultados.
+Indexe seus arquivos primeiro. O agente inicia `local-llm-notebook mcp` como subprocesso e conversa por entrada e saída padrão, sem abrir uma porta de rede. O agente usa o modelo que você configurar nele para interpretar os resultados.
 
 ### Codex
 
 ```bash
-codex mcp add local-notebook -- "$(command -v local-notebook)" mcp
+codex mcp add local-llm-notebook -- "$(command -v local-llm-notebook)" mcp
 codex mcp list
 ```
 
@@ -167,16 +237,16 @@ Abra uma nova sessão do Codex e use `/mcp` no terminal para conferir a conexão
 No terminal, na pasta do projeto em que você quer usar a ferramenta, execute os comandos abaixo.
 
 ```bash
-claude mcp add --transport stdio local-notebook -- "$(command -v local-notebook)" mcp
+claude mcp add --transport stdio local-llm-notebook -- "$(command -v local-llm-notebook)" mcp
 claude mcp list
 ```
 
-Para disponibilizar o servidor em outros projetos da sua conta, acrescente `--scope user` antes de `local-notebook` no comando de configuração. [Documentação do Claude Code](https://code.claude.com/docs/en/mcp)
+Para disponibilizar o servidor em outros projetos da sua conta, acrescente `--scope user` antes de `local-llm-notebook` no comando de configuração. [Documentação do Claude Code](https://code.claude.com/docs/en/mcp)
 
 ### OpenCode v2
 
 ```bash
-opencode mcp add local-notebook -- "$(command -v local-notebook)" mcp
+opencode mcp add local-llm-notebook -- "$(command -v local-llm-notebook)" mcp
 opencode mcp list
 ```
 
@@ -184,24 +254,25 @@ Selecione no OpenCode um modelo com suporte a chamadas de ferramentas. Isso tamb
 
 ### Ver os agentes conectados
 
-Com o cliente aberto, rode `local-notebook agents` em outro terminal ou pressione **`a`** no painel. A lista mostra as sessões MCP ativas neste usuário com o nome e a versão informados pelo cliente. As sessões somem quando a conexão termina. O instalador prepara o notebook; registre cada agente que quiser usar com os comandos acima.
+A **Biblioteca** atualiza o painel **Agentes MCP** conforme as sessões deste usuário entram e saem. O painel mostra o nome e a versão informados pelo cliente, o transporte e o PID do servidor. Em terminais estreitos, a seção fica abaixo dos documentos. Use **Tab** ou **`a`** para focar a coluna, **↑/↓** para selecionar outra sessão e **Esc** para voltar aos documentos. A lista acompanha a seleção quando houver mais sessões do que espaço visível. Para consultar fora do painel, rode `local-llm-notebook agents`.
 
 ### Testar a integração
 
-> Segundo os meus documentos do Local Notebook, qual é o prazo de reembolso? Cite o arquivo e a página ou linha que sustenta a resposta.
+> Segundo os meus documentos do local-llm-notebook, qual é o prazo de reembolso? Cite o arquivo e a página ou linha que sustenta a resposta.
 
-O servidor expõe duas ferramentas.
+O servidor expõe estas ferramentas.
 
 | Ferramenta | Entrada e resultado |
 | --- | --- |
-| `search_documents` | Recebe `query` e um `limit` opcional de 1 a 10. Retorna texto, caminho e página, linhas ou `start_ms` / `end_ms` |
-| `open_visual` | Recebe o `path` retornado pela busca e, para PDF, `page`, ou para vídeo, `at_ms`. Retorna a imagem se a fonte estiver no índice |
+| `list_notebooks` | Lista os cadernos disponíveis no escopo salvo e seus IDs |
+| `search_documents` | Recebe `query`, `limit` de 1 a 10 e um `notebook` opcional. Retorna texto, caderno, caminho e página, linhas ou `start_ms` / `end_ms` |
+| `open_visual` | Recebe o `path` retornado pela busca e, para PDF, `page`, ou para vídeo, `at_ms`. Pode receber o ID do caderno em `notebook` e exige que a fonte esteja no escopo atual |
 
-Para outro cliente MCP, use o caminho absoluto do executável como comando e `mcp` como argumento. Para consultar um caderno específico, passe `--db /caminho/indice.sqlite3 mcp` como argumentos. A análise visual depende de o cliente aceitar imagens de ferramentas MCP e disponibilizá-las a um modelo com visão.
+Para outro cliente MCP, use o caminho absoluto do executável como comando e `mcp` como argumento. Esse modo usa o escopo salvo. Para fixar a sessão em um banco, passe `--db /caminho/indice.sqlite3 mcp`. A análise visual depende de o cliente aceitar imagens de ferramentas MCP e disponibilizá-las a um modelo com visão.
 
 ## Banco de dados
 
-O índice é um arquivo **SQLite embutido**, sem serviço separado. No Linux, o banco fica em `$XDG_DATA_HOME/local-notebook/index.sqlite3` ou, quando a variável está ausente, em `~/.local/share/local-notebook/index.sqlite3`. Use `--db` para escolher outro. Um índice da versão Python pode ser aberto apontando `--db` para o arquivo `.notebook/index.sqlite3` existente.
+O índice é um arquivo **SQLite embutido**, sem serviço separado. Em uma instalação nova no Linux, o banco fica em `$XDG_DATA_HOME/local-llm-notebook/index.sqlite3` ou, quando a variável está ausente, em `~/.local/share/local-llm-notebook/index.sqlite3`. Se existir apenas a pasta de dados da instalação anterior, o aplicativo continua a usá-la, incluindo os cadernos, as preferências e os modelos de transcrição. Use `--db` para escolher outro banco. Um índice da versão Python pode ser aberto apontando `--db` para o arquivo `.notebook/index.sqlite3` existente.
 
 A tabela virtual `chunks` usa **FTS5** para indexar trechos e nomes de arquivo. A busca é por palavras-chave, ignora acentos e ordena os resultados com **BM25**. Cada trecho carrega o caminho e a página, linhas ou intervalo de tempo correspondente. Os arquivos originais ficam nos seus caminhos, de onde o agente pode pedir uma prévia visual. [Documentação do SQLite FTS5](https://sqlite.org/fts5.html)
 

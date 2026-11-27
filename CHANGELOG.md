@@ -1,20 +1,46 @@
 # Changelog
 
-Mudanças do Local Notebook que afetam quem usa, instala ou mantém o projeto. As versões seguem o formato `MAJOR.MINOR.PATCH`.
+Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projeto. As versões seguem o formato `MAJOR.MINOR.PATCH`.
 
 ## Não lançado
+
+## 0.3.0 — 2026-11-27
+
+### Adicionado
+
+- Verificação de versão em segundo plano na abertura do painel, com a versão instalada no cabeçalho e confirmação para atualizar e reabrir.
+- Comando `update` para baixar e compilar a última versão estável publicada sem clonar o repositório manualmente. Use `update --check` para consultar sem instalar.
+- Busca em todos os cadernos por padrão, com escopo configurável pelo painel ou por `local-llm-notebook scope`. O MCP informa o caderno de origem e permite limitar uma consulta a um caderno disponível no escopo.
+- Importação de páginas HTML, texto simples e PDFs via links públicos no painel e na CLI. A busca e o MCP devolvem a URL como fonte, e reimportar o mesmo endereço atualiza os trechos.
+- Tela **Cadernos** para criar, abrir, renomear, editar o objetivo e excluir cadernos. Cada caderno tem índice próprio e mostra as datas de criação e modificação.
+- Tela **Configurações** por caderno com ajustes de OCR, transcrição, divisão de trechos e amostragem de vídeo. A tela explica os efeitos de cada opção e orienta a reindexar os arquivos afetados.
+
+### Alterado
+
+- Nome padronizado como `local-llm-notebook` no executável, no painel, no instalador e no MCP. Cadernos e variáveis de instalações anteriores continuam acessíveis.
+- O rodapé da Biblioteca identifica o atalho do gerenciador de cadernos como `b notebooks`.
+- A Biblioteca reúne a lista e os detalhes dos cadernos no topo, com destaque para o ativo e troca pelo teclado. **Tab** e **Shift+Tab** alternam o foco entre os painéis, e um asterisco identifica o painel que recebe as setas. A coluna **Agentes MCP** acompanha e permite navegar pelas sessões ativas.
+- O painel e o comando `ingest` aplicam as preferências salvas no índice. As variáveis de ambiente existentes continuam tendo prioridade, e o relatório mostra os valores usados na importação.
+
+### Removido
+
+- Aba separada **Agentes**. As sessões são consultadas na coluna da Biblioteca ou no comando `local-llm-notebook agents`.
+
+### Segurança
+
+- O importador restringe links e redirecionamentos a HTTP e HTTPS públicos e limita o tamanho das respostas.
 
 ## 0.2.0 — 2026-11-27
 
 ### Adicionado
 
-- Rato mascote desenhado com pontos. Ele alterna o apoio das patas enquanto atravessa a tela nos 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_NOTEBOOK_NO_ANIMATION=1` para manter o mascote parado.
+- Rato mascote desenhado com pontos. Ele alterna o apoio das patas enquanto atravessa a tela nos 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_LLM_NOTEBOOK_NO_ANIMATION=1` para manter o mascote parado.
 - Tela de importação com barra de progresso, arquivo atual, totais e detalhes por arquivo indexado, removido ou com falha. O relatório permanece aberto até você pressionar `Esc` para voltar.
 - Relatório com tamanho, tempo, texto extraído e dados de extração por formato, incluindo páginas de PDF, OCR e modelo de transcrição local.
 - Ação **Desindexar** na Biblioteca com confirmação. A ação remove os trechos pesquisáveis do documento e preserva o arquivo original.
 - Instalador de um comando para Linux com APT, com dependências de PDF, OCR e mídia, Whisper.cpp e modelo multilíngue local.
-- Comando `local-notebook start` para abrir o painel de qualquer pasta após a instalação.
-- Comando `local-notebook agents` e tela **Agentes** para acompanhar as sessões MCP ativas.
+- Comando `local-llm-notebook start` para abrir o painel de qualquer pasta após a instalação.
+- Comando `local-llm-notebook agents` e tela **Agentes** para acompanhar as sessões MCP ativas.
 
 ### Segurança
 

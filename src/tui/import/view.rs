@@ -28,7 +28,7 @@ pub(in crate::tui) fn draw(
         Paragraph::new(vec![
             Line::styled("  IMPORTAÇÃO", theme.bold(theme.mint)),
             Line::styled(
-                format!("  Origem · {}", one_line(&import.source.to_string_lossy())),
+                format!("  Origem · {}", one_line(&import.source.label())),
                 muted,
             ),
         ])
@@ -98,10 +98,7 @@ pub(in crate::tui) fn draw(
     );
     if let Some(path) = filename.filter(|_| import.is_running()) {
         frame.render_widget(
-            Line::styled(
-                format!("  Atual · {}", file_label(&path.to_string_lossy())),
-                muted,
-            ),
+            Line::styled(format!("  Atual · {}", file_label(&path.label())), muted),
             current,
         );
     }

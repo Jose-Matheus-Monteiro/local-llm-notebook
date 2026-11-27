@@ -97,9 +97,18 @@ pub fn default_db() -> Result<PathBuf> {
 }
 
 pub fn app_data_dir() -> Result<PathBuf> {
-    Ok(dirs::data_local_dir()
-        .context("Não encontrei uma pasta de dados. Informe --db.")?
-        .join("local-notebook"))
+    let root = dirs::data_local_dir().context("Não encontrei uma pasta de dados. Informe --db.")?;
+    resolve_app_data_dir(&root)
+}
+
+fn resolve_app_data_dir(root: &Path) -> Result<PathBuf> {
+    let current = root.join(env!("CARGO_PKG_NAME"));
+    let legacy = root.join("local-notebook");
+    if !current.try_exists()? && legacy.is_dir() {
+        Ok(legacy)
+    } else {
+        Ok(current)
+    }
 }
 
 pub(crate) fn input_path(path: PathBuf) -> PathBuf {
@@ -167,5 +176,22 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
         symlink(outside, folder).unwrap();
         assert!(open_indexed(&original, Kind::Pdf).is_err());
+    }
+}
+
+#[cfg(test)]
+mod data_directory_tests {
+    use super::resolve_app_data_dir;
+
+    #[test]
+    fn keeps_the_previous_data_directory_when_no_new_directory_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let current = directory.path().join(env!("CARGO_PKG_NAME"));
+        let legacy = directory.path().join("local-notebook");
+        assert_eq!(resolve_app_data_dir(directory.path()).unwrap(), current);
+        std::fs::create_dir(&legacy).unwrap();
+        assert_eq!(resolve_app_data_dir(directory.path()).unwrap(), legacy);
+        std::fs::create_dir(&current).unwrap();
+        assert_eq!(resolve_app_data_dir(directory.path()).unwrap(), current);
     }
 }

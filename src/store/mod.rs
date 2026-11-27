@@ -1,8 +1,13 @@
+mod catalog;
 mod import;
 mod query;
+mod scope;
+mod settings;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, config::DbConfig};
+pub use catalog::{Catalog, GOAL_LIMIT, NAME_LIMIT, NotebookRecord};
+use rusqlite::{Connection, OpenFlags, config::DbConfig};
+pub use scope::{NotebookList, SearchScope};
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -20,16 +25,27 @@ const SCHEMA: &str = "CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(
 #[derive(Clone)]
 pub struct Notebook {
     path: PathBuf,
+    managed: bool,
 }
 
 impl Notebook {
     pub fn new(path: PathBuf) -> Result<Self> {
         Ok(Self {
             path: std::path::absolute(path)?,
+            managed: false,
         })
     }
 
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     fn connect(&self, flags: OpenFlags) -> Result<Connection> {
+        let flags = if self.managed {
+            flags | OpenFlags::SQLITE_OPEN_NOFOLLOW
+        } else {
+            flags
+        };
         let connection = Connection::open_with_flags(&self.path, flags)
             .with_context(|| format!("Falha ao abrir o índice {}", self.path.display()))?;
         connection.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
@@ -43,14 +59,8 @@ impl Notebook {
             return Ok(None);
         }
         let connection = self.connect(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let exists = connection
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chunks'",
-                [],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
+        connection.execute_batch("BEGIN")?;
+        let exists = has_table(&connection, "chunks")?;
         Ok(exists.then_some(connection))
     }
 
@@ -69,4 +79,12 @@ impl Notebook {
         }
         self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE)
     }
+}
+
+fn has_table(connection: &Connection, name: &str) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [name],
+        |row| row.get(0),
+    )?)
 }

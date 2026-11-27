@@ -13,8 +13,8 @@ step() {
 
 usage() {
     printf '%s\n' 'Uso: bash install.sh [--no-path]' \
-        'Instala o Local Notebook e os recursos de PDF, OCR, áudio e vídeo no Linux com APT.' \
-        'LOCAL_NOTEBOOK_INSTALL_PREFIX permite escolher o prefixo (padrão: ~/.local).'
+        'Instala o local-llm-notebook e os recursos de PDF, OCR, áudio e vídeo no Linux com APT.' \
+        'LOCAL_LLM_NOTEBOOK_INSTALL_PREFIX permite escolher o prefixo (padrão: ~/.local).'
 }
 
 update_path=1
@@ -32,8 +32,12 @@ repo='https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.git'
 whisper_version='1.9.6'
 whisper_sha='7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445'
 model_sha='be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21'
-prefix=${LOCAL_NOTEBOOK_INSTALL_PREFIX:-"$HOME/.local"}
-data_root="${XDG_DATA_HOME:-$HOME/.local/share}/local-notebook"
+prefix=${LOCAL_LLM_NOTEBOOK_INSTALL_PREFIX:-${LOCAL_NOTEBOOK_INSTALL_PREFIX:-"$HOME/.local"}}
+data_home=${XDG_DATA_HOME:-"$HOME/.local/share"}
+data_root="$data_home/local-llm-notebook"
+if [[ ! -e $data_root && -d "$data_home/local-notebook" ]]; then
+    data_root="$data_home/local-notebook"
+fi
 [[ $prefix == /* && $data_root == /* ]] || fail 'Use caminhos absolutos para o prefixo e o diretório de dados.'
 bin="$prefix/bin"
 cargo_dir=${CARGO_HOME:-"$HOME/.cargo"}
@@ -123,14 +127,14 @@ if [[ ! -s "$data_root/models/ggml-base.bin" && ! -s "$data_root/models/ggml-tin
     install_file "$work/ggml-tiny.bin" "$data_root/models/ggml-tiny.bin" 0600
 fi
 
-step 'Compilando e instalando o Local Notebook'
+step 'Compilando e instalando o local-llm-notebook'
 source_options=(--git "$repo" --branch main)
 if [[ -f "$script_dir/Cargo.toml" && -f "$script_dir/src/main.rs" ]]; then
     source_options=(--path "$script_dir")
 fi
 "${cargo_command[@]}" install "${source_options[@]}" --locked --root "$work/app"
-"$work/app/bin/local-notebook" --version
-install_file "$work/app/bin/local-notebook" "$bin/local-notebook" 0755
+"$work/app/bin/local-llm-notebook" --version
+install_file "$work/app/bin/local-llm-notebook" "$bin/local-llm-notebook" 0755
 
 add_path() {
     local profile=$1
@@ -138,12 +142,12 @@ add_path() {
         printf 'Ajuste o PATH manualmente em %s.\n' "$profile" >&2
         return
     fi
-    if [[ -f $profile ]] && grep -Fq '# local-notebook: ~/.local/bin' "$profile"; then
+    if [[ -f $profile ]] && grep -Fq -e '# local-llm-notebook: ~/.local/bin' -e '# local-notebook: ~/.local/bin' "$profile"; then
         return
     fi
     cat >> "$profile" <<'PATH_BLOCK'
 
-# local-notebook: ~/.local/bin
+# local-llm-notebook: ~/.local/bin
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) export PATH="$HOME/.local/bin:$PATH" ;;
@@ -161,8 +165,8 @@ if (( update_path )) && [[ $prefix == "$HOME/.local" ]]; then
     if [[ ${login_shell##*/} == zsh || -e "$zsh_profile" ]]; then add_path "$zsh_profile"; fi
 fi
 
-printf '\nInstalado em %s\n' "$bin/local-notebook"
-printf 'Abra um novo terminal e execute local-notebook start.\n'
+printf '\nInstalado em %s\n' "$bin/local-llm-notebook"
+printf 'Abra um novo terminal e execute local-llm-notebook start.\n'
 if [[ ":$PATH:" != *":$bin:"* ]]; then
     printf 'Neste terminal, execute: export PATH=%q:$PATH\n' "$bin"
 fi

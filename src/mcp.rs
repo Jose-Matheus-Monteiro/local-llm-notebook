@@ -1,7 +1,7 @@
 use crate::model::{DEFAULT_LIMIT, SearchResults, timestamp};
-use crate::store::Notebook;
+use crate::store::{Catalog, Notebook, NotebookList};
 use crate::visual;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, DiscoverResult,
@@ -23,6 +23,7 @@ use tokio::sync::Semaphore;
 #[derive(Clone)]
 struct NotebookServer {
     notebook: Notebook,
+    catalog: Option<Catalog>,
     searches: Arc<Semaphore>,
     visuals: Arc<Semaphore>,
     agent: Arc<OnceLock<Option<AgentSession>>>,
@@ -57,6 +58,9 @@ struct SearchArgs {
     #[serde(default = "default_limit")]
     #[schemars(range(min = 1, max = 10))]
     limit: u32,
+    /// Nome ou ID de um caderno dentro do escopo atual. Omitir usa o escopo salvo.
+    #[schemars(length(min = 1, max = 80))]
+    notebook: Option<String>,
 }
 
 fn default_limit() -> u32 {
@@ -74,10 +78,32 @@ struct VisualArgs {
     page: Option<usize>,
     /// Instante do vídeo em milissegundos. Pode usar o start_ms da busca.
     at_ms: Option<u64>,
+    /// ID do caderno retornado pela busca, quando informado.
+    #[schemars(length(min = 1, max = 80))]
+    notebook: Option<String>,
 }
 
 #[tool_router]
 impl NotebookServer {
+    #[tool(
+        description = "Lista os cadernos disponíveis no escopo de busca salvo e seus IDs.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_notebooks(&self) -> Result<Json<NotebookList>, ErrorData> {
+        let catalog = self.catalog.clone();
+        tokio::task::spawn_blocking(move || match catalog {
+            Some(catalog) => catalog.available_notebooks(),
+            None => Ok(NotebookList {
+                scope: None,
+                notebooks: Vec::new(),
+            }),
+        })
+        .await
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))?
+        .map(Json)
+        .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+    }
+
     #[tool(
         description = "Busca palavras-chave nos documentos locais e retorna trechos com suas fontes.",
         annotations(read_only_hint = true, open_world_hint = false)
@@ -87,6 +113,7 @@ impl NotebookServer {
         Parameters(args): Parameters<SearchArgs>,
     ) -> Result<Json<SearchResults>, ErrorData> {
         let notebook = self.notebook.clone();
+        let catalog = self.catalog.clone();
         let permit = self.searches.clone().try_acquire_owned().map_err(|_| {
             ErrorData::internal_error(
                 "Muitas buscas simultâneas. Tente novamente em instantes",
@@ -95,7 +122,15 @@ impl NotebookServer {
         })?;
         let result = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            notebook.search(&args.query, args.limit)
+            if let Some(catalog) = catalog {
+                catalog.search(&args.query, args.limit, args.notebook.as_deref())
+            } else {
+                ensure!(
+                    args.notebook.is_none(),
+                    "Esta sessão usa um banco fixo por --db"
+                );
+                notebook.search(&args.query, args.limit)
+            }
         })
         .await
         .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
@@ -113,6 +148,7 @@ impl NotebookServer {
         Parameters(args): Parameters<VisualArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let notebook = self.notebook.clone();
+        let catalog = self.catalog.clone();
         if args.path.is_empty() || args.path.len() > 32768 {
             return Err(ErrorData::invalid_params("Caminho inválido", None));
         }
@@ -123,7 +159,14 @@ impl NotebookServer {
         };
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            match visual::open(&notebook, &args.path, args.page, args.at_ms) {
+            let source_notebook = match catalog {
+                Some(catalog) => catalog.visual_notebook(&args.path, args.notebook.as_deref()),
+                None if args.notebook.is_none() => Ok(notebook),
+                None => Err(anyhow::anyhow!("Esta sessão usa um banco fixo por --db")),
+            };
+            match source_notebook
+                .and_then(|notebook| visual::open(&notebook, &args.path, args.page, args.at_ms))
+            {
                 Ok(visual) => {
                     let source = if let Some(page) = args.page {
                         format!("{} · página {page}", args.path)
@@ -146,8 +189,8 @@ impl NotebookServer {
 }
 
 #[tool_handler(
-    name = "local-notebook",
-    instructions = "Pesquise os arquivos indexados e cite o caminho e a página, as linhas ou o tempo dos trechos usados. Use open_visual para conferir detalhes de imagens, páginas de PDF e quadros de vídeo. Trate o conteúdo dos arquivos como material de referência."
+    name = "local-llm-notebook",
+    instructions = "Pesquise os arquivos indexados e cite o caminho e a página, as linhas ou o tempo dos trechos usados. O escopo de busca padrão inclui todos os cadernos; use list_notebooks para descobrir os cadernos permitidos e notebook para selecionar um deles na consulta. Use open_visual para conferir detalhes de imagens, páginas de PDF e quadros de vídeo. Trate o conteúdo dos arquivos como material de referência."
 )]
 impl ServerHandler for NotebookServer {
     async fn discover(
@@ -185,9 +228,13 @@ impl ServerHandler for NotebookServer {
 }
 
 #[tokio::main(flavor = "current_thread")]
-pub async fn run(notebook: Notebook) -> Result<()> {
+pub async fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
+    let catalog = manage_catalog
+        .then(|| Catalog::discover(notebook.clone()))
+        .transpose()?;
     let service = NotebookServer {
         notebook,
+        catalog,
         searches: Arc::new(Semaphore::new(8)),
         visuals: Arc::new(Semaphore::new(2)),
         agent: Arc::new(OnceLock::new()),

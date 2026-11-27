@@ -57,7 +57,7 @@ pub(super) fn draw_opening(frame: &mut Frame, theme: &Theme, elapsed: Duration, 
     }
     if labels > 0 {
         frame.render_widget(
-            Paragraph::new("LOCAL NOTEBOOK")
+            Paragraph::new(env!("CARGO_PKG_NAME"))
                 .style(theme.bold(theme.purple))
                 .alignment(Alignment::Center),
             Rect::new(area.x, top + height + 1, area.width, 1),

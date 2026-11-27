@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(db: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_local-notebook"))
+    Command::new(env!("CARGO_BIN_EXE_local-llm-notebook"))
         .arg("--db")
         .arg(db)
         .args(args)

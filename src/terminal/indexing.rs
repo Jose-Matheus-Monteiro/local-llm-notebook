@@ -1,11 +1,10 @@
-use crate::model::{ImportEntry, ImportProgress, ImportReport, ImportUpdate};
+use crate::model::{ImportEntry, ImportProgress, ImportReport, ImportSource, ImportUpdate};
 use crate::store::Notebook;
 use anyhow::{Context, Result};
 use crossterm::cursor::MoveToColumn;
 use crossterm::terminal::{Clear, ClearType, size};
 use crossterm::{execute, queue};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,7 +23,7 @@ pub(crate) struct ImportJob {
 }
 
 impl ImportJob {
-    pub(crate) fn start(notebook: Notebook, paths: Vec<PathBuf>) -> Self {
+    pub(crate) fn start(notebook: Notebook, paths: Vec<ImportSource>) -> Self {
         let updates = Arc::new(Mutex::new(ImportUpdates::default()));
         let worker_updates = Arc::clone(&updates);
         let (sender, finished) = mpsc::channel();
@@ -50,7 +49,7 @@ impl ImportJob {
     }
 }
 
-pub(crate) fn run_cli(notebook: Notebook, paths: Vec<PathBuf>) -> Result<ImportReport> {
+pub(crate) fn run_cli(notebook: Notebook, paths: Vec<ImportSource>) -> Result<ImportReport> {
     let stderr = io::stderr();
     let mut report = ImportReport::default();
     if !io::stdout().is_terminal()

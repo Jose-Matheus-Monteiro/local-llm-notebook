@@ -9,6 +9,7 @@ pub struct Extraction {
 }
 
 pub enum ExtractionMethod {
+    WebText,
     Text {
         lines: usize,
     },
@@ -27,6 +28,8 @@ pub enum ExtractionMethod {
     Media {
         kind: Kind,
         duration_ms: u64,
+        video_ocr_enabled: bool,
+        video_interval_ms: Option<u64>,
         speech: Option<SpeechStats>,
         ocr: Option<OcrStats>,
     },
@@ -46,10 +49,19 @@ pub struct SpeechStats {
 
 pub struct IndexedStats {
     pub chunks: usize,
+    pub chunk_size: usize,
+    pub chunk_overlap: usize,
     pub source_bytes: u64,
     pub characters: usize,
     pub elapsed: Duration,
     pub replaced: bool,
     pub used_placeholder: bool,
+    pub web: Option<Box<IndexedWeb>>,
     pub method: ExtractionMethod,
+}
+
+pub struct IndexedWeb {
+    pub final_url: String,
+    pub title: Option<String>,
+    pub media_type: &'static str,
 }
