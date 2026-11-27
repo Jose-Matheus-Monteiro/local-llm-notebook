@@ -1,9 +1,10 @@
-use crate::platform::appearance::ColorTheme;
+use crate::platform::appearance::{ColorTheme, Language};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Padding};
 
 pub(super) struct Theme {
+    pub(super) language: Language,
     pub(super) background: Color,
     pub(super) panel: Color,
     border: Color,
@@ -15,11 +16,12 @@ pub(super) struct Theme {
 }
 
 impl Theme {
-    pub(super) fn create(preference: ColorTheme) -> Self {
+    pub(super) fn create(preference: ColorTheme, language: Language) -> Self {
         if std::env::var_os("NO_COLOR").is_some()
             || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
         {
             return Self {
+                language,
                 background: Color::Reset,
                 panel: Color::Reset,
                 border: Color::Reset,
@@ -32,6 +34,7 @@ impl Theme {
         }
         match preference {
             ColorTheme::Dark => Self {
+                language,
                 background: Color::Rgb(5, 8, 13),
                 panel: Color::Rgb(13, 22, 36),
                 border: Color::Rgb(76, 103, 142),
@@ -42,6 +45,7 @@ impl Theme {
                 warning: Color::Rgb(255, 175, 138),
             },
             ColorTheme::Light => Self {
+                language,
                 background: Color::Rgb(247, 249, 253),
                 panel: Color::Rgb(232, 237, 247),
                 border: Color::Rgb(123, 138, 166),
@@ -52,6 +56,10 @@ impl Theme {
                 warning: Color::Rgb(151, 66, 28),
             },
         }
+    }
+
+    pub(super) fn tr<'a>(&self, portuguese: &'a str, english: &'a str) -> &'a str {
+        self.language.text(portuguese, english)
     }
 
     pub(super) fn bold(&self, color: Color) -> Style {

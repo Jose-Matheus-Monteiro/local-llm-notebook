@@ -4,6 +4,16 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.5.0 — 2026-11-27
+
+### Adicionado
+
+- Opção **Idioma** em Configurações para usar o painel em português ou inglês, com aplicação imediata e preferência salva.
+
+### Alterado
+
+- README resumido, com instruções de instalação, uso, MCP, atualização e desinstalação em português e inglês.
+
 ## 0.4.0 — 2026-11-27
 
 ### Adicionado

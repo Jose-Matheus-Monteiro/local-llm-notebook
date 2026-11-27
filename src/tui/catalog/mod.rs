@@ -1,3 +1,4 @@
+use crate::platform::appearance::Language;
 mod view;
 
 pub(super) use view::{draw, notebook_details};
@@ -90,8 +91,14 @@ impl CatalogScreen {
         }
     }
 
-    pub(super) fn key(&mut self, key: KeyEvent, catalog: &Catalog, has_active: bool) -> Action {
-        match self.handle(key, catalog, has_active) {
+    pub(super) fn key(
+        &mut self,
+        key: KeyEvent,
+        catalog: &Catalog,
+        has_active: bool,
+        language: Language,
+    ) -> Action {
+        match self.handle(key, catalog, has_active, language) {
             Ok(action) => action,
             Err(error) => {
                 self.notify(error.to_string(), true);
@@ -100,31 +107,39 @@ impl CatalogScreen {
         }
     }
 
-    fn handle(&mut self, key: KeyEvent, catalog: &Catalog, has_active: bool) -> Result<Action> {
+    fn handle(
+        &mut self,
+        key: KeyEvent,
+        catalog: &Catalog,
+        has_active: bool,
+        language: Language,
+    ) -> Result<Action> {
         if let Some(editor) = &mut self.editor {
             return match editor {
-                Editor::Profile(_) => self.edit_profile(key, catalog),
-                Editor::Delete(record) => match key.code {
-                    KeyCode::Esc => {
-                        self.editor = None;
-                        self.notify(String::new(), false);
-                        Ok(Action::Stay)
-                    }
-                    KeyCode::Enter if key.kind != crossterm::event::KeyEventKind::Repeat => {
-                        let path = record.notebook.path().to_owned();
-                        record.notebook.delete_notebook()?;
-                        self.editor = None;
-                        self.records.remove(self.selected);
-                        self.selected = self.selected.min(self.records.len().saturating_sub(1));
-                        self.scroll = 0;
-                        self.notify(
-                            "Caderno excluído. Os arquivos originais foram preservados.".to_owned(),
+                Editor::Profile(_) => self.edit_profile(key, catalog, language),
+                Editor::Delete(record) => {
+                    match key.code {
+                        KeyCode::Esc => {
+                            self.editor = None;
+                            self.notify(String::new(), false);
+                            Ok(Action::Stay)
+                        }
+                        KeyCode::Enter if key.kind != crossterm::event::KeyEventKind::Repeat => {
+                            let path = record.notebook.path().to_owned();
+                            record.notebook.delete_notebook()?;
+                            self.editor = None;
+                            self.records.remove(self.selected);
+                            self.selected = self.selected.min(self.records.len().saturating_sub(1));
+                            self.scroll = 0;
+                            self.notify(
+                            language.text("Caderno excluído. Os arquivos originais foram preservados.", "Notebook deleted. The original files were preserved.").to_owned(),
                             false,
                         );
-                        Ok(Action::Deleted(path))
+                            Ok(Action::Deleted(path))
+                        }
+                        _ => Ok(Action::Stay),
                     }
-                    _ => Ok(Action::Stay),
-                },
+                }
             };
         }
 
@@ -146,9 +161,9 @@ impl CatalogScreen {
                 if let Some(record) = self.records.get(self.selected) {
                     match key.code {
                         KeyCode::Enter => {
-                            return Ok(Action::Open(
-                                record.notebook.record()?.context("Caderno indisponível.")?,
-                            ));
+                            return Ok(Action::Open(record.notebook.record()?.context(
+                                language.text("Caderno indisponível.", "Notebook unavailable."),
+                            )?));
                         }
                         KeyCode::Char('e') => {
                             self.editor = Some(Editor::Profile(Profile {
@@ -171,7 +186,12 @@ impl CatalogScreen {
         Ok(Action::Stay)
     }
 
-    fn edit_profile(&mut self, key: KeyEvent, catalog: &Catalog) -> Result<Action> {
+    fn edit_profile(
+        &mut self,
+        key: KeyEvent,
+        catalog: &Catalog,
+        language: Language,
+    ) -> Result<Action> {
         let Some(Editor::Profile(profile)) = &mut self.editor else {
             return Ok(Action::Stay);
         };
@@ -184,7 +204,7 @@ impl CatalogScreen {
             KeyCode::Enter => {
                 ensure!(
                     !profile.name.trim().is_empty(),
-                    "Informe o nome do caderno."
+                    language.text("Informe o nome do caderno.", "Enter a notebook name.")
                 );
                 if !profile.on_goal {
                     profile.on_goal = true;
@@ -194,13 +214,17 @@ impl CatalogScreen {
                     let goal = profile.goal.trim();
                     if let Some(previous) = &profile.previous {
                         previous.notebook.edit_profile(previous, name, goal)?;
-                        let updated = previous
-                            .notebook
-                            .record()?
-                            .context("Caderno indisponível.")?;
+                        let updated = previous.notebook.record()?.context(
+                            language.text("Caderno indisponível.", "Notebook unavailable."),
+                        )?;
                         self.records[self.selected] = updated;
                         self.editor = None;
-                        self.notify("Dados do caderno atualizados.".to_owned(), false);
+                        self.notify(
+                            language
+                                .text("Dados do caderno atualizados.", "Notebook details updated.")
+                                .to_owned(),
+                            false,
+                        );
                         return Ok(Action::Updated);
                     }
                     let record = catalog.create(name, goal)?;

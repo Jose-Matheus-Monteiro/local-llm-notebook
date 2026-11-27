@@ -39,9 +39,13 @@ pub(super) fn draw_body(
                     Span::styled(
                         match &doc.notebook {
                             Some(notebook) => {
-                                format!("  ·  {} · {}", one_line(notebook), doc.location())
+                                format!(
+                                    "  ·  {} · {}",
+                                    one_line(notebook),
+                                    doc.location_in(theme.language)
+                                )
                             }
-                            None => format!("  ·  {}", doc.location()),
+                            None => format!("  ·  {}", doc.location_in(theme.language)),
                         },
                         Style::default().fg(theme.muted),
                     ),
@@ -51,9 +55,9 @@ pub(super) fn draw_body(
     };
     let navigates_list = app.view == View::Search || app.library_focus == LibraryFocus::Documents;
     let list_title = match app.view {
-        View::Library if navigates_list => " * Documentos ",
-        View::Library => " Documentos ",
-        View::Search => " * Resultados ",
+        View::Library if navigates_list => theme.tr(" * Documentos ", " * Documents "),
+        View::Library => theme.tr(" Documentos ", " Documents "),
+        View::Search => theme.tr(" * Resultados ", " * Results "),
     };
     let color = if navigates_list {
         theme.purple
@@ -63,9 +67,14 @@ pub(super) fn draw_body(
     let block = theme.panel(Span::styled(list_title, theme.bold(color)));
     if items.is_empty() {
         let message = match app.view {
-            View::Library => "Pressione i para indexar um arquivo ou pasta.",
-            View::Search if app.query.is_empty() => "Pressione / para buscar.",
-            View::Search => "Nenhum trecho encontrado.",
+            View::Library => theme.tr(
+                "Pressione i para indexar um arquivo ou pasta.",
+                "Press i to index a file or folder.",
+            ),
+            View::Search if app.query.is_empty() => {
+                theme.tr("Pressione / para buscar.", "Press / to search.")
+            }
+            View::Search => theme.tr("Nenhum trecho encontrado.", "No results found."),
         };
         frame.render_widget(
             Paragraph::new(message)
@@ -99,31 +108,48 @@ pub(super) fn draw_body(
             .get(app.selected)
             .map(|doc| {
                 (
-                    " Arquivo ",
+                    theme.tr(" Arquivo ", " File "),
                     one_line(&doc.path),
-                    format!("{} trecho(s) indexado(s)", doc.chunks),
+                    localized!(
+                        theme.language,
+                        "{} trecho(s) indexado(s)",
+                        "{} indexed excerpt(s)",
+                        doc.chunks
+                    ),
                 )
             })
-            .unwrap_or((" Arquivo ", String::new(), String::new())),
+            .unwrap_or((
+                theme.tr(" Arquivo ", " File "),
+                String::new(),
+                String::new(),
+            )),
         View::Search => app
             .results
             .get(app.selected)
             .map(|doc| {
                 (
-                    " Trecho ",
+                    theme.tr(" Trecho ", " Excerpt "),
                     match &doc.notebook {
                         Some(notebook) => format!(
                             "{} · {} · {}",
                             one_line(notebook),
                             one_line(&doc.path),
-                            doc.location()
+                            doc.location_in(theme.language)
                         ),
-                        None => format!("{} · {}", one_line(&doc.path), doc.location()),
+                        None => format!(
+                            "{} · {}",
+                            one_line(&doc.path),
+                            doc.location_in(theme.language)
+                        ),
                     },
                     readable(&doc.text),
                 )
             })
-            .unwrap_or((" Trecho ", String::new(), String::new())),
+            .unwrap_or((
+                theme.tr(" Trecho ", " Excerpt "),
+                String::new(),
+                String::new(),
+            )),
     };
     let block = theme.panel(Span::styled(title, theme.bold(theme.purple)));
     let inner = block.inner(details);

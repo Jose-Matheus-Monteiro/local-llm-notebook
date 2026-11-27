@@ -1,3 +1,12 @@
+macro_rules! localized {
+    ($language:expr, $pt:literal, $en:literal $(, $value:expr)* $(,)?) => {
+        match $language {
+            crate::platform::appearance::Language::Pt => format!($pt $(, $value)*),
+            crate::platform::appearance::Language::En => format!($en $(, $value)*),
+        }
+    };
+}
+
 mod agent_panel;
 mod animation;
 mod background;
@@ -14,7 +23,7 @@ mod theme;
 mod update_prompt;
 mod view;
 
-use crate::platform::appearance::ColorTheme;
+use crate::platform::appearance::{ColorTheme, Language};
 use crate::store::Notebook;
 use crate::terminal::indexing::REFRESH_INTERVAL;
 use crate::terminal::mascot;
@@ -32,6 +41,9 @@ use view::draw;
 
 pub fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
     let mut app = App::new(notebook, manage_catalog)?;
+    if let Ok(language) = Language::load() {
+        app.set_language(language);
+    }
     match ColorTheme::load() {
         Ok(theme) => app.color_theme = theme,
         Err(error) => app.notice(format!("Aparência · {error:#}"), true),
@@ -44,7 +56,10 @@ pub fn run(notebook: Notebook, manage_catalog: bool) -> Result<()> {
         match update::install_published(&release) {
             Ok(executable) => return restart_panel(&executable),
             Err(error) => {
-                let message = format!("Falha na atualização · {error:#}");
+                let message = format!(
+                    "{} · {error:#}",
+                    app.language.text("Falha na atualização", "Update failed")
+                );
                 if let Some(screen) = &mut app.notebooks {
                     screen.notify(message, true);
                 } else {
@@ -76,8 +91,9 @@ fn restart_panel(executable: &Path) -> Result<()> {
 
 fn run_panel(app: &mut App, opening: bool) -> Result<Option<Release>> {
     let mut terminal = ratatui::try_init()?;
-    let mut background =
-        background::TerminalBackground::capture(Theme::create(app.color_theme).background);
+    let mut background = background::TerminalBackground::capture(
+        Theme::create(app.color_theme, app.language).background,
+    );
     let paste_enabled = execute!(std::io::stdout(), EnableBracketedPaste).is_ok();
     let result = run_loop(&mut terminal, app, opening, &mut background);
     drop(background);
@@ -137,7 +153,7 @@ fn run_loop(
                 update_prompt = pending.take().map(UpdatePrompt::new);
             }
         }
-        let theme = Theme::create(app.color_theme);
+        let theme = Theme::create(app.color_theme, app.language);
         background.apply(theme.background);
         terminal.draw(|frame| {
             if let Some(elapsed) = opening_frame {

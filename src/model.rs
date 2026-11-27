@@ -1,3 +1,4 @@
+use crate::platform::appearance::Language;
 mod extraction;
 mod source;
 
@@ -107,8 +108,12 @@ pub struct SearchResult {
 
 impl SearchResult {
     pub fn location(&self) -> String {
+        self.location_in(Language::Pt)
+    }
+
+    pub fn location_in(&self, language: Language) -> String {
         if let Some(page) = self.page {
-            return format!("Página {page}");
+            return format!("{} {page}", language.text("Página", "Page"));
         }
         if let (Some(start), Some(end)) = (self.start_ms, self.end_ms) {
             return if start == end {
@@ -123,9 +128,9 @@ impl SearchResult {
             Kind::from_path(Path::new(&self.path))
         };
         let unit = match kind {
-            Some(Kind::Docx) => "Parágrafos",
-            Some(Kind::Image) => "Linhas OCR",
-            _ => "Linhas",
+            Some(Kind::Docx) => language.text("Parágrafos", "Paragraphs"),
+            Some(Kind::Image) => language.text("Linhas OCR", "OCR lines"),
+            _ => language.text("Linhas", "Lines"),
         };
         format!(
             "{unit} {}–{}",

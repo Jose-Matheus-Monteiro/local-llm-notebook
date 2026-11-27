@@ -61,10 +61,18 @@ impl AgentPanel {
         }
         let focus = if focused { "* " } else { "" };
         let color = if focused { theme.purple } else { theme.mint };
-        let title = format!(" {focus}Agentes MCP · {} ", self.agents.len());
+        let title = localized!(
+            theme.language,
+            " {focus}Agentes MCP · {} ",
+            " {focus}MCP agents · {} ",
+            self.agents.len()
+        );
         let panel = theme.panel(Span::styled(title, theme.bold(color)));
         if self.agents.is_empty() {
-            let message = self.error.as_deref().unwrap_or("Nenhuma sessão MCP ativa.");
+            let message = self
+                .error
+                .as_deref()
+                .unwrap_or(theme.tr("Nenhuma sessão MCP ativa.", "No active MCP sessions."));
             frame.render_widget(
                 Paragraph::new(message)
                     .block(panel)
@@ -90,7 +98,10 @@ impl AgentPanel {
             } else {
                 ListItem::new(vec![
                     Line::styled(name, theme.bold(theme.purple)),
-                    Line::styled(format!("Versão · {version}"), muted),
+                    Line::styled(
+                        localized!(theme.language, "Versão · {version}", "Version · {version}"),
+                        muted,
+                    ),
                     Line::styled(format!("stdio · PID {}", agent.pid), muted),
                 ])
             }

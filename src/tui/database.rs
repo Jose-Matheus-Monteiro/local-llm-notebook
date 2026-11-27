@@ -79,7 +79,10 @@ impl DatabaseScreen {
         let [body, footer] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
         let muted = Style::default().fg(theme.muted);
-        let block = theme.panel(Span::styled(" Índice ativo ", theme.bold(theme.mint)));
+        let block = theme.panel(Span::styled(
+            theme.tr(" Índice ativo ", " Active index "),
+            theme.bold(theme.mint),
+        ));
         let inner = block.inner(body);
         let mut rows = vec![
             Line::from(one_line(&self.notebook.path().to_string_lossy())),
@@ -89,16 +92,38 @@ impl DatabaseScreen {
         match self.snapshot.as_ref() {
             Some(Ok(index)) => {
                 rows.extend([
-                    metric("Documentos", index.documents, theme),
-                    metric("Trechos de busca", index.chunks, theme),
+                    metric(theme.tr("Documentos", "Documents"), index.documents, theme),
                     metric(
-                        "Páginas SQLite",
-                        format!("{} · {} livres", index.page_count, index.free_pages),
+                        theme.tr("Trechos de busca", "Search excerpts"),
+                        index.chunks,
                         theme,
                     ),
-                    metric("Tamanho da página", size(index.page_size), theme),
-                    metric("Arquivo SQLite", size(index.database_bytes), theme),
-                    metric("Arquivos auxiliares", size(index.auxiliary_bytes), theme),
+                    metric(
+                        theme.tr("Páginas SQLite", "SQLite pages"),
+                        localized!(
+                            theme.language,
+                            "{} · {} livres",
+                            "{} · {} free",
+                            index.page_count,
+                            index.free_pages
+                        ),
+                        theme,
+                    ),
+                    metric(
+                        theme.tr("Tamanho da página", "Page size"),
+                        size(index.page_size),
+                        theme,
+                    ),
+                    metric(
+                        theme.tr("Arquivo SQLite", "SQLite file"),
+                        size(index.database_bytes),
+                        theme,
+                    ),
+                    metric(
+                        theme.tr("Arquivos auxiliares", "Sidecar files"),
+                        size(index.auxiliary_bytes),
+                        theme,
+                    ),
                 ]);
             }
             Some(Err(error)) => rows.push(Line::styled(
@@ -108,7 +133,10 @@ impl DatabaseScreen {
             None => (),
         }
         if self.pending.is_some() {
-            rows.push(Line::styled("Lendo estatísticas…", muted));
+            rows.push(Line::styled(
+                theme.tr("Lendo estatísticas…", "Reading statistics…"),
+                muted,
+            ));
         }
         let paragraph = Paragraph::new(rows).wrap(Wrap { trim: true });
         self.page_height = inner.height.max(1);
@@ -120,7 +148,13 @@ impl DatabaseScreen {
         }
         frame.render_widget(paragraph.block(block).scroll((self.scroll, 0)), body);
         frame.render_widget(
-            Line::styled("r atualizar   ↑↓ rolar   Esc voltar", muted),
+            Line::styled(
+                theme.tr(
+                    "r atualizar   ↑↓ rolar   Esc voltar",
+                    "r refresh   ↑↓ scroll   Esc back",
+                ),
+                muted,
+            ),
             footer,
         );
     }

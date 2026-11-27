@@ -66,7 +66,7 @@ impl UpdatePrompt {
         );
         frame.render_widget(Clear, card);
         let panel = theme.panel(Span::styled(
-            " Atualização disponível ",
+            theme.tr(" Atualização disponível ", " Update available "),
             theme.bold(theme.mint),
         ));
         let option = |label, active| {
@@ -80,18 +80,27 @@ impl UpdatePrompt {
             )
         };
         let lines = vec![
-            Line::from(format!("Versão instalada · {INSTALLED_VERSION}")),
-            Line::from(format!("Versão disponível · {}", self.release.version)),
+            Line::from(localized!(
+                theme.language,
+                "Versão instalada · {INSTALLED_VERSION}",
+                "Installed version · {INSTALLED_VERSION}"
+            )),
+            Line::from(localized!(
+                theme.language,
+                "Versão disponível · {}",
+                "Available version · {}",
+                self.release.version
+            )),
             Line::default(),
-            Line::from("Atualizar agora?"),
+            Line::from(theme.tr("Atualizar agora?", "Update now?")),
             Line::from(vec![
-                option(" Sim ", self.install),
+                option(theme.tr(" Sim ", " Yes "), self.install),
                 Span::raw("   "),
-                option(" Não ", !self.install),
+                option(theme.tr(" Não ", " No "), !self.install),
             ]),
             Line::default(),
             Line::styled(
-                "←/→ ou Tab · Enter confirmar",
+                theme.tr("←/→ ou Tab · Enter confirmar", "←/→ or Tab · Enter confirm"),
                 Style::default().fg(theme.muted),
             ),
         ];

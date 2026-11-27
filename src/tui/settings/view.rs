@@ -18,7 +18,11 @@ pub(in crate::tui) fn draw(
 ) {
     if area.width < 32 || area.height < 12 {
         frame.render_widget(
-            Paragraph::new("Amplie o terminal · Esc voltar").wrap(Wrap { trim: true }),
+            Paragraph::new(theme.tr(
+                "Amplie o terminal · Esc voltar",
+                "Enlarge the terminal · Esc back",
+            ))
+            .wrap(Wrap { trim: true }),
             area,
         );
         return;
@@ -32,21 +36,33 @@ pub(in crate::tui) fn draw(
     ])
     .areas(area);
     let muted = Style::default().fg(theme.muted);
-    let (warning, color) = if screen.theme_selected() {
+    let (warning, color) = if screen.theme_selected() || screen.language_selected() {
         (
-            "A aparência é compartilhada por todos os cadernos.",
+            theme.tr(
+                "A aparência é compartilhada por todos os cadernos.",
+                "These preferences apply to all notebooks.",
+            ),
             theme.muted,
         )
     } else if screen.field().is_none() {
-        ("Mudar o escopo da busca dispensa reindexação.", theme.muted)
+        (
+            theme.tr(
+                "Mudar o escopo da busca dispensa reindexação.",
+                "Changing the search scope does not require reindexing.",
+            ),
+            theme.muted,
+        )
     } else if has_documents {
         (
-            "O caderno já tem arquivos indexados. Reindexe os arquivos afetados depois de salvar.",
+            theme.tr("O caderno já tem arquivos indexados. Reindexe os arquivos afetados depois de salvar.", "This notebook has indexed files. Reindex affected files after saving."),
             theme.warning,
         )
     } else {
         (
-            "Os ajustes salvos valem para as próximas importações.",
+            theme.tr(
+                "Os ajustes salvos valem para as próximas importações.",
+                "Saved settings apply to future imports.",
+            ),
             theme.muted,
         )
     };
@@ -74,7 +90,9 @@ pub(in crate::tui) fn draw(
     let status_text = if !screen.message.is_empty() {
         one_line(&screen.message)
     } else if dirty {
-        "Alterações pendentes".to_owned()
+        theme
+            .tr("Alterações pendentes", "Unsaved changes")
+            .to_owned()
     } else {
         String::new()
     };
@@ -89,11 +107,20 @@ pub(in crate::tui) fn draw(
         status,
     );
     let keys = if editing {
-        "Enter aplicar   Ctrl+U limpar   Esc cancelar"
+        theme.tr(
+            "Enter aplicar   Ctrl+U limpar   Esc cancelar",
+            "Enter apply   Ctrl+U clear   Esc cancel",
+        )
     } else if dirty {
-        "Esc descartar   ↑↓ navegar   Enter editar   s salvar   PgUp/PgDn ler"
+        theme.tr(
+            "Esc descartar   ↑↓ navegar   Enter editar   s salvar   PgUp/PgDn ler",
+            "Esc discard   ↑↓ navigate   Enter edit   s save   PgUp/PgDn scroll",
+        )
     } else {
-        "Esc voltar   ↑↓ navegar   Enter editar   s salvar   PgUp/PgDn ler"
+        theme.tr(
+            "Esc voltar   ↑↓ navegar   Enter editar   s salvar   PgUp/PgDn ler",
+            "Esc back   ↑↓ navigate   Enter edit   s save   PgUp/PgDn scroll",
+        )
     };
     draw_shortcuts(frame, footer, keys, muted);
 }
@@ -101,7 +128,7 @@ pub(in crate::tui) fn draw(
 fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &Theme) {
     let scope = screen.scope_label.as_ref().map(|label| {
         ListItem::new(Line::from(vec![
-            Span::raw("Escopo da busca"),
+            Span::raw(theme.tr("Escopo da busca", "Search scope")),
             Span::styled(
                 format!("  {}", one_line(label)),
                 Style::default().fg(theme.muted),
@@ -109,38 +136,62 @@ fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &T
         ]))
     });
     let appearance = ListItem::new(Line::from(vec![
-        Span::raw("Tema"),
+        Span::raw(theme.tr("Tema", "Theme")),
         Span::styled(
-            format!("  {}", screen.color_theme.label()),
+            format!("  {}", screen.color_theme.label(theme.language)),
+            Style::default().fg(theme.muted),
+        ),
+    ]));
+    let language = ListItem::new(Line::from(vec![
+        Span::raw(theme.tr("Idioma", "Language")),
+        Span::styled(
+            format!("  {}", screen.language.label()),
             Style::default().fg(theme.muted),
         ),
     ]));
     let fields = FIELDS.iter().map(|field| {
         let overridden = field.environment().is_some();
-        let value = field.display(if overridden {
-            &screen.environment
-        } else {
-            &screen.draft
-        });
+        let value = field.display(
+            if overridden {
+                &screen.environment
+            } else {
+                &screen.draft
+            },
+            theme.language,
+        );
         // Long model paths are shown in the details pane.
         let value = match field {
-            Field::WhisperModel if value != "Automático" => crate::terminal::file_label(&value),
+            Field::WhisperModel if value != theme.tr("Automático", "Automatic") => {
+                crate::terminal::file_label(&value)
+            }
             _ => one_line(&value),
         };
         let value = if overridden {
-            format!("{value} · ambiente")
+            localized!(
+                theme.language,
+                "{value} · ambiente",
+                "{value} · environment"
+            )
         } else {
             value
         };
         ListItem::new(Line::from(vec![
-            Span::raw(field.label()),
+            Span::raw(field.label(theme.language)),
             Span::styled(format!("  {value}"), Style::default().fg(theme.muted)),
         ]))
     });
-    let list = List::new(scope.into_iter().chain([appearance]).chain(fields))
-        .block(theme.panel(Span::styled(" Ajustes ", theme.bold(theme.mint))))
-        .highlight_symbol("▸ ")
-        .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
+    let list = List::new(
+        scope
+            .into_iter()
+            .chain([appearance, language])
+            .chain(fields),
+    )
+    .block(theme.panel(Span::styled(
+        theme.tr(" Ajustes ", " Settings "),
+        theme.bold(theme.mint),
+    )))
+    .highlight_symbol("▸ ")
+    .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
     frame.render_stateful_widget(
         list,
         area,
@@ -149,44 +200,61 @@ fn draw_fields(frame: &mut Frame, area: Rect, screen: &SettingsScreen, theme: &T
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, screen: &mut SettingsScreen, theme: &Theme) {
+    if screen.language_selected() {
+        let block = theme.panel(Span::styled(
+            theme.tr(" Idioma ", " Language "),
+            theme.bold(theme.purple),
+        ));
+        let lines = vec![
+            Line::styled(screen.language.label(), theme.bold(theme.mint)),
+            Line::from(theme.tr("Pressione Enter para alternar entre português e inglês. A escolha é aplicada e salva na hora.", "Press Enter to switch between Portuguese and English. Your choice is applied and saved immediately.")),
+        ];
+        draw_detail_lines(frame, area, block, lines, screen);
+        return;
+    }
     if screen.theme_selected() {
-        let block = theme.panel(Span::styled(" Tema ", theme.bold(theme.purple)));
+        let block = theme.panel(Span::styled(
+            theme.tr(" Tema ", " Theme "),
+            theme.bold(theme.purple),
+        ));
         let lines = vec![
             Line::styled(
-                format!("Valor · {}", screen.color_theme.label()),
+                localized!(theme.language, "Valor · {}", "Value · {}", screen.color_theme.label(theme.language)),
                 theme.bold(theme.mint),
             ),
             Line::from(
-                "Pressione Enter para alternar entre Claro e Escuro. A mudança é aplicada e salva na hora.",
+                theme.tr("Pressione Enter para alternar entre Claro e Escuro. A mudança é aplicada e salva na hora.", "Press Enter to switch between Light and Dark. Your choice is applied and saved immediately."),
             ),
             Line::default(),
-            Line::from("Padrão · Escuro"),
+            Line::from(theme.tr("Padrão · Escuro", "Default · Dark")),
         ];
         draw_detail_lines(frame, area, block, lines, screen);
         return;
     }
     let Some(field) = screen.field() else {
-        let block = theme.panel(Span::styled(" Escopo da busca ", theme.bold(theme.purple)));
+        let block = theme.panel(Span::styled(
+            theme.tr(" Escopo da busca ", " Search scope "),
+            theme.bold(theme.purple),
+        ));
         let lines = vec![
             Line::styled(
-                format!(
-                    "Valor · {}",
+                localized!(theme.language, "Valor · {}", "Value · {}",
                     one_line(screen.scope_label.as_deref().unwrap_or_default())
                 ),
                 theme.bold(theme.mint),
             ),
             Line::from(
-                "Pressione Enter para escolher todos os cadernos ou um caderno específico. O escopo salvo vale para o painel, o comando search e o MCP.",
+                theme.tr("Pressione Enter para escolher todos os cadernos ou um caderno específico. O escopo salvo vale para o painel, o comando search e o MCP.", "Press Enter to choose all notebooks or a specific notebook. The saved scope applies to the dashboard, the search command and MCP."),
             ),
             Line::default(),
-            Line::from("Padrão · Todos os cadernos"),
+            Line::from(theme.tr("Padrão · Todos os cadernos", "Default · All notebooks")),
         ];
         draw_detail_lines(frame, area, block, lines, screen);
         return;
     };
     let env = field.environment();
     let block = theme.panel(Span::styled(
-        format!(" {} ", field.label()),
+        format!(" {} ", field.label(theme.language)),
         theme.bold(theme.purple),
     ));
     let inner = block.inner(area);
@@ -208,28 +276,30 @@ fn draw_details(frame: &mut Frame, area: Rect, screen: &mut SettingsScreen, them
             theme.bold(theme.mint),
         ));
     } else {
-        let value = field.display(current);
+        let value = field.display(current, theme.language);
         let value = if matches!(field, Field::WhisperModel) {
             crate::terminal::file_label(&value)
         } else {
             one_line(&value)
         };
         lines.push(Line::styled(
-            format!("Valor · {value}"),
+            localized!(theme.language, "Valor · {value}", "Value · {value}"),
             theme.bold(theme.mint),
         ));
         if let Some(env) = env {
             lines.push(Line::styled(
-                format!("Definido por {env}"),
+                localized!(theme.language, "Definido por {env}", "Set by {env}"),
                 theme.bold(theme.warning),
             ));
         }
     }
-    lines.push(Line::from(field.description()));
+    lines.push(Line::from(field.description(theme.language)));
     lines.push(Line::default());
-    lines.push(Line::from(format!(
+    lines.push(Line::from(localized!(
+        theme.language,
         "Padrão · {}",
-        field.display(&IndexSettings::default())
+        "Default · {}",
+        field.display(&IndexSettings::default(), theme.language)
     )));
     if matches!(field, Field::WhisperModel)
         && screen.editing.is_none()
@@ -238,10 +308,12 @@ fn draw_details(frame: &mut Frame, area: Rect, screen: &mut SettingsScreen, them
         let availability = if path.is_file() {
             ""
         } else {
-            " · arquivo ausente"
+            theme.tr(" · arquivo ausente", " · file missing")
         };
-        lines.push(Line::from(format!(
+        lines.push(Line::from(localized!(
+            theme.language,
             "Modelo · {}{availability}",
+            "Model · {}{availability}",
             one_line(&path.to_string_lossy())
         )));
     }

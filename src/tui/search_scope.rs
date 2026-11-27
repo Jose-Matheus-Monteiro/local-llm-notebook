@@ -1,4 +1,5 @@
 use super::theme::Theme;
+use crate::platform::appearance::Language;
 use crate::store::{Catalog, SearchScope};
 use crate::terminal::one_line;
 use anyhow::Result;
@@ -17,9 +18,14 @@ pub(super) struct ScopeScreen {
 }
 
 impl ScopeScreen {
-    pub(super) fn new(catalog: &Catalog) -> Result<Self> {
+    pub(super) fn new(catalog: &Catalog, language: Language) -> Result<Self> {
         let saved = catalog.search_scope()?;
-        let mut options = vec![(SearchScope::All, "Todos os cadernos".to_owned())];
+        let mut options = vec![(
+            SearchScope::All,
+            language
+                .text("Todos os cadernos", "All notebooks")
+                .to_owned(),
+        )];
         options.extend(
             catalog
                 .list()?
@@ -66,22 +72,34 @@ impl ScopeScreen {
         let muted = Style::default().fg(theme.muted);
         frame.render_widget(
             Paragraph::new(vec![
-                Line::styled("  ESCOPO DA BUSCA", theme.bold(theme.mint)),
-                Line::styled("  Biblioteca, comando search e MCP", muted),
+                Line::styled(
+                    theme.tr("  ESCOPO DA BUSCA", "  SEARCH SCOPE"),
+                    theme.bold(theme.mint),
+                ),
+                Line::styled(
+                    theme.tr(
+                        "  Biblioteca, comando search e MCP",
+                        "  Library, search command and MCP",
+                    ),
+                    muted,
+                ),
             ])
             .style(Style::default().bg(theme.panel)),
             header,
         );
         frame.render_widget(
-            Paragraph::new("Escolha onde buscar. As importações continuam no caderno ativo.")
-                .style(muted)
-                .wrap(Wrap { trim: true }),
+            Paragraph::new(theme.tr(
+                "Escolha onde buscar. As importações continuam no caderno ativo.",
+                "Choose where to search. Imports go into the active notebook.",
+            ))
+            .style(muted)
+            .wrap(Wrap { trim: true }),
             hint,
         );
 
         let entries = self.options.iter().map(|(scope, name)| {
             let saved = if *scope == self.saved {
-                " · salvo"
+                theme.tr(" · salvo", " · saved")
             } else {
                 ""
             };
@@ -91,7 +109,7 @@ impl ScopeScreen {
             ]))
         });
         let widget = List::new(entries)
-            .block(theme.panel(" Escopo "))
+            .block(theme.panel(theme.tr(" Escopo ", " Scope ")))
             .highlight_symbol("▸ ")
             .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
         frame.render_stateful_widget(
@@ -108,14 +126,23 @@ impl ScopeScreen {
             );
         } else if !self.options.iter().any(|(scope, _)| scope == &self.saved) {
             frame.render_widget(
-                Paragraph::new("O caderno salvo foi excluído. Escolha um novo escopo.")
-                    .style(theme.bold(theme.warning))
-                    .wrap(Wrap { trim: true }),
+                Paragraph::new(theme.tr(
+                    "O caderno salvo foi excluído. Escolha um novo escopo.",
+                    "The saved notebook was deleted. Choose a new search scope.",
+                ))
+                .style(theme.bold(theme.warning))
+                .wrap(Wrap { trim: true }),
                 status,
             );
         }
         frame.render_widget(
-            Line::styled("↑↓ escolher   Enter salvar   Esc voltar", muted),
+            Line::styled(
+                theme.tr(
+                    "↑↓ escolher   Enter salvar   Esc voltar",
+                    "↑↓ select   Enter save   Esc back",
+                ),
+                muted,
+            ),
             shortcuts,
         );
     }

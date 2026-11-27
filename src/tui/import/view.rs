@@ -26,9 +26,14 @@ pub(in crate::tui) fn draw(
     let muted = Style::default().fg(theme.muted);
     frame.render_widget(
         Paragraph::new(vec![
-            Line::styled("  IMPORTAÇÃO", theme.bold(theme.mint)),
+            Line::styled(theme.tr("  IMPORTAÇÃO", "  IMPORT"), theme.bold(theme.mint)),
             Line::styled(
-                format!("  Origem · {}", one_line(&import.source.label())),
+                localized!(
+                    theme.language,
+                    "  Origem · {}",
+                    "  Source · {}",
+                    one_line(&import.source.label())
+                ),
                 muted,
             ),
         ])
@@ -42,26 +47,41 @@ pub(in crate::tui) fn draw(
         .unwrap_or_else(|| import.started.elapsed());
     let seconds = elapsed.as_secs();
     let (mut progress_label, processed, total, filename) = match &import.progress {
-        ImportProgress::Discovering => ("Procurando arquivos compatíveis", 0, 0, None),
+        ImportProgress::Discovering => (
+            theme.tr("Procurando arquivos compatíveis", "Finding supported files"),
+            0,
+            0,
+            None,
+        ),
         ImportProgress::Indexing {
             path,
             completed,
             total,
-        } => ("Indexando arquivos", *completed, *total, Some(path)),
-        ImportProgress::Cleaning { total } => ("Sincronizando pasta", *total, *total, None),
+        } => (
+            theme.tr("Indexando arquivos", "Indexing files"),
+            *completed,
+            *total,
+            Some(path),
+        ),
+        ImportProgress::Cleaning { total } => (
+            theme.tr("Sincronizando pasta", "Syncing folder"),
+            *total,
+            *total,
+            None,
+        ),
     };
     let processed = if import.is_running() || import.interrupted {
         processed
     } else {
         progress_label = if import.report.failed == 0 {
-            "Indexação concluída"
+            theme.tr("Indexação concluída", "Indexing complete")
         } else {
-            "Concluída com falhas"
+            theme.tr("Concluída com falhas", "Completed with errors")
         };
         total
     };
     if import.interrupted {
-        progress_label = "Indexação interrompida";
+        progress_label = theme.tr("Indexação interrompida", "Indexing interrupted");
     }
     let accent = if import.interrupted || import.report.failed != 0 {
         theme.warning
@@ -79,13 +99,17 @@ pub(in crate::tui) fn draw(
         let label = if import.is_running() {
             ""
         } else {
-            "Nenhum arquivo processado"
+            theme.tr("Nenhum arquivo processado", "No files processed")
         };
         (0.0, label.to_owned())
     } else {
         (
             processed as f64 / total as f64,
-            format!("{processed}/{total} processados"),
+            localized!(
+                theme.language,
+                "{processed}/{total} processados",
+                "{processed}/{total} processed"
+            ),
         )
     };
     frame.render_widget(
@@ -98,7 +122,15 @@ pub(in crate::tui) fn draw(
     );
     if let Some(path) = filename.filter(|_| import.is_running()) {
         frame.render_widget(
-            Line::styled(format!("  Atual · {}", file_label(&path.label())), muted),
+            Line::styled(
+                localized!(
+                    theme.language,
+                    "  Atual · {}",
+                    "  Current · {}",
+                    file_label(&path.label())
+                ),
+                muted,
+            ),
             current,
         );
     }
@@ -107,11 +139,23 @@ pub(in crate::tui) fn draw(
     frame.render_widget(
         Paragraph::new(vec![
             Line::styled(
-                format!("  Indexados {} · Trechos {}", report.indexed, report.chunks),
+                localized!(
+                    theme.language,
+                    "  Indexados {} · Trechos {}",
+                    "  Indexed {} · Excerpts {}",
+                    report.indexed,
+                    report.chunks
+                ),
                 theme.bold(theme.text),
             ),
             Line::styled(
-                format!("  Falhas {} · Removidos {}", report.failed, report.removed),
+                localized!(
+                    theme.language,
+                    "  Falhas {} · Removidos {}",
+                    "  Errors {} · Removed {}",
+                    report.failed,
+                    report.removed
+                ),
                 muted,
             ),
         ]),
@@ -125,9 +169,12 @@ pub(in crate::tui) fn draw(
     };
     draw_files(frame, list, details, import, theme);
     let keys = if area.width >= 72 {
-        "  Esc Voltar   ↑↓ Arquivos   PgUp/PgDn Detalhes"
+        theme.tr(
+            "  Esc Voltar   ↑↓ Arquivos   PgUp/PgDn Detalhes",
+            "  Esc Back   ↑↓ Files   PgUp/PgDn Details",
+        )
     } else {
-        " Esc Voltar   ↑↓ Arquivos"
+        theme.tr(" Esc Voltar   ↑↓ Arquivos", " Esc Back   ↑↓ Files")
     };
     frame.render_widget(Line::styled(keys, muted), footer);
 }
@@ -141,17 +188,29 @@ fn draw_files(
 ) {
     let entries = &import.report.entries;
     let list_title = if entries.is_empty() {
-        " Arquivos ".to_owned()
+        theme.tr(" Arquivos ", " Files ").to_owned()
     } else {
-        format!(" Arquivos · {}/{} ", import.selected + 1, entries.len())
+        localized!(
+            theme.language,
+            " Arquivos · {}/{} ",
+            " Files · {}/{} ",
+            import.selected + 1,
+            entries.len()
+        )
     };
     let list_block = theme.panel(Span::styled(list_title, theme.bold(theme.mint)));
-    let details_block = theme.panel(Span::styled(" Detalhes ", theme.bold(theme.purple)));
+    let details_block = theme.panel(Span::styled(
+        theme.tr(" Detalhes ", " Details "),
+        theme.bold(theme.purple),
+    ));
     if entries.is_empty() {
         let message = if import.is_running() {
-            "Aguardando o primeiro resultado."
+            theme.tr(
+                "Aguardando o primeiro resultado.",
+                "Waiting for the first result.",
+            )
         } else {
-            "Nenhum item para exibir."
+            theme.tr("Nenhum item para exibir.", "Nothing to show.")
         };
         frame.render_widget(
             Paragraph::new(message)
@@ -191,7 +250,7 @@ fn draw_files(
         Line::default(),
     ];
     lines.extend(
-        details::describe(&entry.outcome)
+        details::describe(&entry.outcome, theme.language)
             .into_iter()
             .map(Line::from),
     );

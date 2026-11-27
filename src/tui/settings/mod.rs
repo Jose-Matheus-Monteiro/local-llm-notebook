@@ -1,6 +1,6 @@
 mod view;
 
-use crate::platform::appearance::ColorTheme;
+use crate::platform::appearance::{ColorTheme, Language};
 pub(super) use view::draw;
 
 use crate::platform::{environment, files::input_path};
@@ -37,44 +37,44 @@ const FIELDS: [Field; 8] = [
 const INPUT_LIMIT: usize = 16384;
 
 impl Field {
-    fn label(self) -> &'static str {
+    fn label(self, language: Language) -> &'static str {
         match self {
-            Self::PdfOcr => "OCR de PDF",
-            Self::OcrLanguages => "Idiomas do OCR",
-            Self::SpeechLanguage => "Idioma da fala",
-            Self::WhisperModel => "Modelo Whisper",
-            Self::ChunkSize => "Tamanho dos trechos",
-            Self::ChunkOverlap => "Sobreposição",
-            Self::VideoOcr => "OCR de vídeo",
-            Self::VideoInterval => "Intervalo de vídeo",
+            Self::PdfOcr => language.text("OCR de PDF", "PDF OCR"),
+            Self::OcrLanguages => language.text("Idiomas do OCR", "OCR languages"),
+            Self::SpeechLanguage => language.text("Idioma da fala", "Speech language"),
+            Self::WhisperModel => language.text("Modelo Whisper", "Whisper model"),
+            Self::ChunkSize => language.text("Tamanho dos trechos", "Chunk size"),
+            Self::ChunkOverlap => language.text("Sobreposição", "Chunk overlap"),
+            Self::VideoOcr => language.text("OCR de vídeo", "Video OCR"),
+            Self::VideoInterval => language.text("Intervalo de vídeo", "Video frame interval"),
         }
     }
 
-    fn description(self) -> &'static str {
+    fn description(self, language: Language) -> &'static str {
         match self {
             Self::PdfOcr => {
-                "Auto analisa páginas vazias ou com imagens quando o Tesseract está disponível. All analisa todas as páginas e pode demorar mais. Off usa só o texto nativo. Reindexe os PDFs afetados."
+                language.text("Auto analisa páginas vazias ou com imagens quando o Tesseract está disponível. All analisa todas as páginas e pode demorar mais. Off usa só o texto nativo. Reindexe os PDFs afetados.", "Auto scans blank pages or pages with images when Tesseract is available. All scans every page and may take longer. Off uses the embedded text. Reindex affected PDFs.")
             }
             Self::OcrLanguages => {
-                "Use os idiomas instalados no Tesseract, como por ou por+eng. Isso altera o texto reconhecido em imagens, PDFs e quadros de vídeo. Reindexe os arquivos que passaram por OCR."
+                language.text("Use os idiomas instalados no Tesseract, como por ou por+eng. Isso altera o texto reconhecido em imagens, PDFs e quadros de vídeo. Reindexe os arquivos que passaram por OCR.", "Use installed Tesseract languages, such as eng or por+eng. This controls text recognition in images, PDFs and video frames. Reindex files that use OCR.")
             }
             Self::SpeechLanguage => {
-                "Auto detecta o idioma. Use um código como pt para fixar português. Isso altera a transcrição da fala. Reindexe áudios e vídeos com fala."
+                language.text("Auto detecta o idioma. Use um código como pt para fixar português. Isso altera a transcrição da fala. Reindexe áudios e vídeos com fala.", "Auto detects the language. Use a code such as en to require English. This affects speech recognition. Reindex audio and video with speech.")
             }
             Self::WhisperModel => {
-                "Informe o caminho de um modelo GGML local para transcrição. Vazio procura base e depois tiny no diretório de dados. Modelos maiores tendem a exigir mais memória. Reindexe áudios e vídeos com fala."
+                language.text("Informe o caminho de um modelo GGML local para transcrição. Vazio procura base e depois tiny no diretório de dados. Modelos maiores tendem a exigir mais memória. Reindexe áudios e vídeos com fala.", "Enter the path to a local GGML model for transcription. Leave it blank to look for base, then tiny, in the data directory. Larger models tend to use more memory. Reindex audio and video with speech.")
             }
             Self::ChunkSize => {
-                "Limite de 256 a 4.000 caracteres por trecho. Menores localizam passagens mais específicas, enquanto maiores levam mais contexto. Reindexe os arquivos para dividir o texto novamente."
+                language.text("Limite de 256 a 4.000 caracteres por trecho. Menores localizam passagens mais específicas, enquanto maiores levam mais contexto. Reindexe os arquivos para dividir o texto novamente.", "Use 256 to 4,000 characters per chunk. Smaller chunks locate tighter passages. Larger ones provide more context. Reindex to split the text again.")
             }
             Self::ChunkOverlap => {
-                "Caracteres repetidos entre trechos vizinhos para preservar contexto na divisão. Aceita 0 até um valor menor que metade do trecho. Mais sobreposição pode aumentar o índice. Reindexe os arquivos para aplicar."
+                language.text("Caracteres repetidos entre trechos vizinhos para preservar contexto na divisão. Aceita 0 até um valor menor que metade do trecho. Mais sobreposição pode aumentar o índice. Reindexe os arquivos para aplicar.", "Repeat characters between neighboring chunks to retain context. Use 0 to less than half the chunk size. More overlap may grow the index. Reindex to apply.")
             }
             Self::VideoOcr => {
-                "Extrai texto visível em quadros com o Tesseract. Desligar pode acelerar a importação, e a transcrição da fala continua. Reindexe os vídeos afetados."
+                language.text("Extrai texto visível em quadros com o Tesseract. Desligar pode acelerar a importação, e a transcrição da fala continua. Reindexe os vídeos afetados.", "Extract visible text from frames with Tesseract. Turning this off may speed up imports, while speech transcription continues. Reindex affected videos.")
             }
             Self::VideoInterval => {
-                "Intervalo mínimo de 5 a 300 segundos entre quadros. Um intervalo menor pode captar textos que mudam rápido. O limite de 36 quadros pode aumentar o intervalo efetivo. Reindexe os vídeos afetados."
+                language.text("Intervalo mínimo de 5 a 300 segundos entre quadros. Um intervalo menor pode captar textos que mudam rápido. O limite de 36 quadros pode aumentar o intervalo efetivo. Reindexe os vídeos afetados.", "Use 5 to 300 seconds between frames. Shorter intervals can capture fast-changing text. The 36-frame limit may increase the effective interval. Reindex affected videos.")
             }
         }
     }
@@ -91,7 +91,7 @@ impl Field {
         (matches!(self, Self::WhisperModel) || value.to_str().is_some()).then_some(name)
     }
 
-    fn value(self, settings: &IndexSettings) -> String {
+    fn value(self, settings: &IndexSettings, language: Language) -> String {
         match self {
             Self::PdfOcr => settings.pdf_ocr.as_str().to_owned(),
             Self::OcrLanguages => settings.ocr_languages.clone(),
@@ -104,25 +104,25 @@ impl Field {
             Self::ChunkSize => settings.chunk_size.to_string(),
             Self::ChunkOverlap => settings.chunk_overlap.to_string(),
             Self::VideoOcr => if settings.video_ocr {
-                "Ligado"
+                language.text("Ligado", "On")
             } else {
-                "Desligado"
+                language.text("Desligado", "Off")
             }
             .to_owned(),
             Self::VideoInterval => settings.video_interval_secs.to_string(),
         }
     }
 
-    fn display(self, settings: &IndexSettings) -> String {
-        let value = self.value(settings);
+    fn display(self, settings: &IndexSettings, language: Language) -> String {
+        let value = self.value(settings, language);
         if matches!(self, Self::WhisperModel) && value.is_empty() {
-            "Automático".to_owned()
+            language.text("Automático", "Automatic").to_owned()
         } else {
             value
         }
     }
 
-    fn edit(self, settings: &mut IndexSettings, value: &str) -> Result<()> {
+    fn edit(self, settings: &mut IndexSettings, value: &str, language: Language) -> Result<()> {
         match self {
             Self::OcrLanguages => settings.ocr_languages = value.to_owned(),
             Self::SpeechLanguage => settings.asr_language = value.to_owned(),
@@ -134,15 +134,22 @@ impl Field {
                 };
             }
             Self::ChunkSize => {
-                settings.chunk_size = value.parse().context("Informe um número de caracteres.")?
+                settings.chunk_size = value.parse().context(language.text(
+                    "Informe um número de caracteres.",
+                    "Enter a character count.",
+                ))?
             }
             Self::ChunkOverlap => {
-                settings.chunk_overlap =
-                    value.parse().context("Informe um número de caracteres.")?
+                settings.chunk_overlap = value.parse().context(language.text(
+                    "Informe um número de caracteres.",
+                    "Enter a character count.",
+                ))?
             }
             Self::VideoInterval => {
-                settings.video_interval_secs =
-                    value.parse().context("Informe o intervalo em segundos.")?
+                settings.video_interval_secs = value.parse().context(language.text(
+                    "Informe o intervalo em segundos.",
+                    "Enter the interval in seconds.",
+                ))?
             }
             Self::PdfOcr | Self::VideoOcr => return Ok(()),
         }
@@ -156,6 +163,7 @@ pub(super) struct SettingsScreen {
     environment: IndexSettings,
     scope_label: Option<String>,
     color_theme: ColorTheme,
+    language: Language,
     selected: usize,
     editing: Option<String>,
     message: String,
@@ -169,6 +177,7 @@ pub(super) enum Action {
     Back,
     OpenScope,
     SaveTheme(ColorTheme),
+    SaveLanguage(Language),
 }
 
 impl SettingsScreen {
@@ -184,6 +193,7 @@ impl SettingsScreen {
         saved: IndexSettings,
         scope_label: Option<&str>,
         color_theme: ColorTheme,
+        language: Language,
     ) -> Result<Self> {
         Ok(Self {
             draft: saved.clone(),
@@ -191,6 +201,7 @@ impl SettingsScreen {
             saved,
             scope_label: scope_label.map(str::to_owned),
             color_theme,
+            language,
             selected: 0,
             editing: None,
             message: String::new(),
@@ -201,7 +212,7 @@ impl SettingsScreen {
     }
 
     fn field(&self) -> Option<Field> {
-        let offset = self.theme_position() + 1;
+        let offset = self.theme_position() + 2;
         self.selected.checked_sub(offset).map(|index| FIELDS[index])
     }
 
@@ -213,10 +224,30 @@ impl SettingsScreen {
         self.selected == self.theme_position()
     }
 
+    fn language_selected(&self) -> bool {
+        self.selected == self.theme_position() + 1
+    }
+
+    pub(super) fn language_saved(&mut self, language: Language, scope_label: &str) {
+        self.language = language;
+        if let Some(label) = &mut self.scope_label {
+            *label = scope_label.to_owned();
+        }
+        self.notify(
+            language.text("Idioma salvo.", "Language saved.").to_owned(),
+            false,
+        );
+    }
+
     pub(super) fn theme_saved(&mut self, theme: ColorTheme) {
         self.color_theme = theme;
         self.notify(
-            format!("Tema {} salvo.", theme.label().to_lowercase()),
+            match self.language {
+                Language::Pt => {
+                    format!("Tema {} salvo.", theme.label(self.language).to_lowercase())
+                }
+                Language::En => format!("{} theme saved.", theme.label(self.language)),
+            },
             false,
         );
     }
@@ -224,7 +255,12 @@ impl SettingsScreen {
     pub(super) fn scope_saved(&mut self, label: &str) {
         self.scope_label = Some(label.to_owned());
         self.notify(
-            "Escopo salvo. Vale para as próximas buscas.".to_owned(),
+            self.language
+                .text(
+                    "Escopo salvo. Vale para as próximas buscas.",
+                    "Search scope saved for future searches.",
+                )
+                .to_owned(),
             false,
         );
     }
@@ -246,11 +282,12 @@ impl SettingsScreen {
         notebook: &Notebook,
         has_documents: bool,
     ) -> Action {
+        let language = self.language;
         let field = self.field();
         if let (Some(field), Some(value)) = (field, &mut self.editing) {
             match key.code {
                 KeyCode::Esc => self.editing = None,
-                KeyCode::Enter => match field.edit(&mut self.draft, value.trim()) {
+                KeyCode::Enter => match field.edit(&mut self.draft, value.trim(), language) {
                     Ok(()) => {
                         self.editing = None;
                         self.message.clear();
@@ -277,7 +314,7 @@ impl SettingsScreen {
             return Action::Stay;
         }
         let selected_before = self.selected;
-        let last_field = FIELDS.len() + self.theme_position();
+        let last_field = FIELDS.len() + self.theme_position() + 1;
         match key.code {
             KeyCode::Esc => return Action::Back,
             KeyCode::Up => self.selected = self.selected.saturating_sub(1),
@@ -289,6 +326,9 @@ impl SettingsScreen {
             }
             KeyCode::PageDown => {
                 self.detail_scroll = self.detail_scroll.saturating_add(self.detail_height)
+            }
+            KeyCode::Enter if self.language_selected() => {
+                return Action::SaveLanguage(self.language.alternate());
             }
             KeyCode::Enter if self.theme_selected() => {
                 return Action::SaveTheme(self.color_theme.alternate());
@@ -311,7 +351,7 @@ impl SettingsScreen {
                         };
                     }
                     Field::VideoOcr => self.draft.video_ocr = !self.draft.video_ocr,
-                    _ => self.editing = Some(field.value(&self.draft)),
+                    _ => self.editing = Some(field.value(&self.draft, language)),
                 }
             }
             KeyCode::Char('s') if self.draft != self.saved => {
@@ -319,9 +359,15 @@ impl SettingsScreen {
                     Ok(()) => {
                         self.saved = self.draft.clone();
                         let message = if has_documents {
-                            "Salvo. Reindexe os arquivos afetados para aplicar as mudanças."
+                            language.text(
+                                "Salvo. Reindexe os arquivos afetados para aplicar as mudanças.",
+                                "Saved. Reindex affected files to apply these changes.",
+                            )
                         } else {
-                            "Salvo. Os ajustes valem para a próxima importação."
+                            language.text(
+                                "Salvo. Os ajustes valem para a próxima importação.",
+                                "Saved. These settings apply to the next import.",
+                            )
                         };
                         self.notify(message.to_owned(), false);
                     }

@@ -19,7 +19,11 @@ pub(in crate::tui) fn draw(
 ) {
     if area.width < 32 || area.height < 9 {
         frame.render_widget(
-            Paragraph::new("Amplie o terminal para ver os cadernos.").wrap(Wrap { trim: true }),
+            Paragraph::new(theme.tr(
+                "Amplie o terminal para ver os cadernos.",
+                "Enlarge the terminal to view your notebooks.",
+            ))
+            .wrap(Wrap { trim: true }),
             area,
         );
         return;
@@ -35,37 +39,58 @@ pub(in crate::tui) fn draw(
         Some(Editor::Profile(profile)) => {
             draw_profile(frame, body, profile, theme);
             if profile.on_goal {
-                "Enter salvar   Tab nome   Ctrl+U limpar   Esc cancelar"
+                theme.tr(
+                    "Enter salvar   Tab nome   Ctrl+U limpar   Esc cancelar",
+                    "Enter save   Tab name   Ctrl+U clear   Esc cancel",
+                )
             } else {
-                "Enter objetivo   Ctrl+U limpar   Esc cancelar"
+                theme.tr(
+                    "Enter objetivo   Ctrl+U limpar   Esc cancelar",
+                    "Enter purpose   Ctrl+U clear   Esc cancel",
+                )
             }
         }
         Some(Editor::Delete(record)) => {
             let text = vec![
                 Line::styled(
-                    format!("Excluir {}?", one_line(&record.name)),
+                    localized!(
+                        theme.language,
+                        "Excluir {}?",
+                        "Delete {}?",
+                        one_line(&record.name)
+                    ),
                     theme.bold(theme.warning),
                 ),
                 Line::default(),
-                Line::from(
+                Line::from(theme.tr(
                     "O índice, os trechos e as configurações deste caderno serão removidos.",
-                ),
-                Line::from("Os arquivos originais serão preservados."),
+                    "This notebook's index, excerpts and settings will be removed.",
+                )),
+                Line::from(theme.tr(
+                    "Os arquivos originais serão preservados.",
+                    "The original files will be preserved.",
+                )),
             ];
             frame.render_widget(
                 Paragraph::new(text)
-                    .block(theme.panel(" Confirmar exclusão "))
+                    .block(theme.panel(theme.tr(" Confirmar exclusão ", " Confirm deletion ")))
                     .wrap(Wrap { trim: true }),
                 body,
             );
-            "Enter excluir   Esc cancelar"
+            theme.tr("Enter excluir   Esc cancelar", "Enter delete   Esc cancel")
         }
         None => {
             draw_catalog(frame, body, screen, active, theme);
             if active.is_some() {
-                "n novo   Enter abrir   e editar   d excluir   Esc voltar   PgUp/PgDn ler"
+                theme.tr(
+                    "n novo   Enter abrir   e editar   d excluir   Esc voltar   PgUp/PgDn ler",
+                    "n new   Enter open   e edit   d delete   Esc back   PgUp/PgDn scroll",
+                )
             } else {
-                "n novo   Enter abrir   e editar   d excluir   q sair   PgUp/PgDn ler"
+                theme.tr(
+                    "n novo   Enter abrir   e editar   d excluir   q sair   PgUp/PgDn ler",
+                    "n new   Enter open   e edit   d delete   q quit   PgUp/PgDn scroll",
+                )
             }
         }
     };
@@ -84,9 +109,9 @@ pub(in crate::tui) fn draw(
 
 fn draw_profile(frame: &mut Frame, area: Rect, profile: &Profile, theme: &Theme) {
     let title = if profile.previous.is_some() {
-        " Editar caderno "
+        theme.tr(" Editar caderno ", " Edit notebook ")
     } else {
-        " Novo caderno "
+        theme.tr(" Novo caderno ", " New notebook ")
     };
     let block = theme.panel(Span::styled(title, theme.bold(theme.purple)));
     let field = |label: &str, value: &str, selected: bool, limit: usize| {
@@ -107,10 +132,15 @@ fn draw_profile(frame: &mut Frame, area: Rect, profile: &Profile, theme: &Theme)
         ]
     };
     let mut lines = Vec::new();
-    lines.extend(field("Nome", &profile.name, !profile.on_goal, NAME_LIMIT));
+    lines.extend(field(
+        theme.tr("Nome", "Name"),
+        &profile.name,
+        !profile.on_goal,
+        NAME_LIMIT,
+    ));
     lines.push(Line::default());
     lines.extend(field(
-        "Objetivo (opcional)",
+        theme.tr("Objetivo (opcional)", "Purpose (optional)"),
         &profile.goal,
         profile.on_goal,
         GOAL_LIMIT,
@@ -133,19 +163,25 @@ fn draw_catalog(
     } else {
         Layout::vertical([Constraint::Percentage(33), Constraint::Percentage(67)]).areas(area)
     };
-    let panel = theme.panel(Span::styled(" Cadernos ", theme.bold(theme.mint)));
+    let panel = theme.panel(Span::styled(
+        theme.tr(" Cadernos ", " Notebooks "),
+        theme.bold(theme.mint),
+    ));
     if screen.records.is_empty() {
         frame.render_widget(
-            Paragraph::new("Pressione n para criar um caderno.")
-                .block(panel)
-                .wrap(Wrap { trim: true }),
+            Paragraph::new(theme.tr(
+                "Pressione n para criar um caderno.",
+                "Press n to create a notebook.",
+            ))
+            .block(panel)
+            .wrap(Wrap { trim: true }),
             list,
         );
         return;
     }
     let items = screen.records.iter().map(|record| {
         let active = if Some(record.notebook.path()) == active {
-            "  · ativo"
+            theme.tr("  · ativo", "  · active")
         } else {
             ""
         };
@@ -166,7 +202,7 @@ fn draw_catalog(
 
     let record = &screen.records[screen.selected];
     let block = theme.panel(Span::styled(
-        " Detalhes do caderno ",
+        theme.tr(" Detalhes do caderno ", " Notebook details "),
         theme.bold(theme.purple),
     ));
     let inner = block.inner(details);
@@ -177,7 +213,10 @@ fn draw_catalog(
     lines.extend(notebook_details(record, theme));
     lines.extend([
         Line::default(),
-        Line::styled("Banco para --db", theme.bold(theme.mint)),
+        Line::styled(
+            theme.tr("Banco para --db", "Database path for --db"),
+            theme.bold(theme.mint),
+        ),
         Line::from(one_line(&record.notebook.path().to_string_lossy())),
     ]);
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
@@ -198,14 +237,26 @@ pub(in crate::tui) fn notebook_details(
     theme: &Theme,
 ) -> Vec<Line<'static>> {
     let goal = if record.goal.is_empty() {
-        "Sem objetivo informado".to_owned()
+        theme
+            .tr("Sem objetivo informado", "No purpose specified")
+            .to_owned()
     } else {
         one_line(&record.goal)
     };
     vec![
-        Line::from(format!("Criado em · {}", record.created_at)),
-        Line::from(format!("Modificado em · {}", record.modified_at)),
-        Line::styled("Objetivo", theme.bold(theme.mint)),
+        Line::from(localized!(
+            theme.language,
+            "Criado em · {}",
+            "Created · {}",
+            record.created_at
+        )),
+        Line::from(localized!(
+            theme.language,
+            "Modificado em · {}",
+            "Updated · {}",
+            record.modified_at
+        )),
+        Line::styled(theme.tr("Objetivo", "Purpose"), theme.bold(theme.mint)),
         Line::from(goal),
     ]
 }

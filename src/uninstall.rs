@@ -160,6 +160,15 @@ impl Plan {
         {
             self.files.insert(theme);
         }
+        let language = data.join(appearance::LANGUAGE_FILE);
+        if regular(&language)?
+            && appearance::Language::read(&language)
+                .ok()
+                .flatten()
+                .is_some()
+        {
+            self.files.insert(language);
+        }
         let models = data.join("models");
         if is_directory(&models)? {
             let model = models.join("ggml-tiny.bin");

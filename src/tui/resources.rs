@@ -1,4 +1,5 @@
 use super::state::App;
+use crate::platform::appearance::Language;
 use crate::store::storage_usage;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -64,16 +65,22 @@ impl Resources {
             .min(disk_wait)
     }
 
-    pub(super) fn memory(&self) -> String {
-        self.memory.map(size).unwrap_or_else(unavailable)
+    pub(super) fn memory(&self, language: Language) -> String {
+        self.memory
+            .map(size)
+            .unwrap_or_else(|| unavailable(language))
     }
 
-    pub(super) fn disk(&self) -> String {
+    pub(super) fn disk(&self, language: Language) -> String {
         match self.disk {
-            Some((bytes, true)) => format!("{} (parcial)", size(bytes)),
+            Some((bytes, true)) => {
+                localized!(language, "{} (parcial)", "{} (partial)", size(bytes))
+            }
             Some((bytes, false)) => size(bytes),
-            None if self.pending_disk.is_some() => "Calculando…".to_owned(),
-            None => unavailable(),
+            None if self.pending_disk.is_some() => {
+                language.text("Calculando…", "Calculating…").to_owned()
+            }
+            None => unavailable(language),
         }
     }
 }
@@ -93,8 +100,8 @@ pub(super) fn size(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
-fn unavailable() -> String {
-    "Indisponível".to_owned()
+fn unavailable(language: Language) -> String {
+    language.text("Indisponível", "Unavailable").to_owned()
 }
 
 #[cfg(target_os = "linux")]

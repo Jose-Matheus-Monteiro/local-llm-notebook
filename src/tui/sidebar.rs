@@ -106,7 +106,11 @@ pub(super) fn draw_sidebar(
         let opened = Some(record.notebook.path()) == active;
         let name = one_line(&record.name);
         let indicator = if opened { "● " } else { "  " };
-        let marker = if opened { " · ativo" } else { "" };
+        let marker = if opened {
+            theme.tr(" · ativo", " · active")
+        } else {
+            ""
+        };
         let name_style = if opened {
             theme.bold(theme.mint)
         } else {
@@ -120,7 +124,7 @@ pub(super) fn draw_sidebar(
     });
     let color = if focused { theme.purple } else { theme.mint };
     let focus = if focused { "* " } else { "" };
-    let title = format!(" {focus}Caderno ");
+    let title = localized!(theme.language, " {focus}Caderno ", " {focus}Notebook ");
     let widget = List::new(items)
         .block(theme.panel(Span::styled(title, theme.bold(color))))
         .highlight_symbol(if focused { "▸ " } else { "" })
@@ -138,7 +142,10 @@ pub(super) fn draw_sidebar(
         return;
     }
     if let Some(record) = sidebar.selected() {
-        let block = theme.panel(Span::styled(" Detalhes ", theme.bold(color)));
+        let block = theme.panel(Span::styled(
+            theme.tr(" Detalhes ", " Details "),
+            theme.bold(color),
+        ));
         let inner = block.inner(details);
         let content = Paragraph::new(notebook_details(record, theme)).wrap(Wrap { trim: true });
         sidebar.detail_height = inner.height;

@@ -6,9 +6,9 @@ use super::search_scope::ScopeScreen;
 use super::settings::{Action as SettingsAction, SettingsScreen};
 use super::sidebar::NotebookSidebar;
 use crate::model::{DEFAULT_LIMIT, ImportSource, IndexedDocument, SearchResult, SearchResults};
-use crate::platform::appearance::ColorTheme;
+use crate::platform::appearance::{ColorTheme, Language};
 use crate::platform::files::input_path;
-use crate::store::{Catalog, Notebook, NotebookRecord};
+use crate::store::{Catalog, Notebook, NotebookRecord, SearchScope};
 use crate::terminal::one_line;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -66,6 +66,7 @@ pub(super) struct App {
     pub(super) import: Option<ImportScreen>,
     pub(super) settings: Option<SettingsScreen>,
     pub(super) color_theme: ColorTheme,
+    pub(super) language: Language,
     pub(super) database: Option<DatabaseScreen>,
     pub(super) database_open: bool,
     pub(super) scope_screen: Option<ScopeScreen>,
@@ -117,6 +118,7 @@ impl App {
             import: None,
             settings: None,
             color_theme: ColorTheme::default(),
+            language: Language::default(),
             database: None,
             database_open: false,
             scope_screen: None,
@@ -154,20 +156,55 @@ impl App {
         self.notice("", false);
     }
 
+    pub(super) fn set_language(&mut self, language: Language) {
+        self.language = language;
+        self.refresh_sidebar();
+        if let Some(settings) = &mut self.settings {
+            settings.language_saved(language, &self.scope_label);
+        }
+    }
+
     fn refresh_sidebar(&mut self) {
+        if self.catalog.is_none() {
+            self.scope_label = self
+                .language
+                .text("Banco selecionado por --db", "Database selected with --db")
+                .to_owned();
+        }
+        let language = self.language;
         let (Some(catalog), Some(sidebar)) = (&self.catalog, &mut self.sidebar) else {
             return;
         };
         match catalog.list() {
             Ok(records) => {
                 self.scope_label = match catalog.search_scope() {
-                    Ok(scope) => scope.label(&records),
-                    Err(_) => "Escopo indisponível".to_owned(),
+                    Ok(SearchScope::All) => language
+                        .text("Todos os cadernos", "All notebooks")
+                        .to_owned(),
+                    Ok(SearchScope::Notebook(id)) => records
+                        .iter()
+                        .find(|record| record.id() == id)
+                        .map(|record| record.name.clone())
+                        .unwrap_or_else(|| {
+                            language
+                                .text("Caderno indisponível", "Notebook unavailable")
+                                .to_owned()
+                        }),
+                    Err(_) => language
+                        .text("Escopo indisponível", "Scope unavailable")
+                        .to_owned(),
                 };
                 let path = self.active.as_ref().map(Notebook::path);
                 sidebar.replace(records, path, self.library_focus == LibraryFocus::Notebooks);
             }
-            Err(error) => self.notice(format!("Cadernos · {error:#}"), true),
+            Err(error) => self.notice(
+                localized!(
+                    self.language,
+                    "Cadernos · {error:#}",
+                    "Notebooks · {error:#}"
+                ),
+                true,
+            ),
         }
     }
 
@@ -191,7 +228,7 @@ impl App {
         let (Some(catalog), Some(screen)) = (&self.catalog, &mut self.notebooks) else {
             return false;
         };
-        match screen.key(key, catalog, self.active.is_some()) {
+        match screen.key(key, catalog, self.active.is_some(), self.language) {
             CatalogAction::Stay => (),
             CatalogAction::Quit => return true,
             CatalogAction::Back => {
@@ -285,10 +322,12 @@ impl App {
         if let Some(catalog) = &self.catalog {
             return catalog.search(query, DEFAULT_LIMIT, None);
         }
-        let active = self
-            .active
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Selecione um caderno"))?;
+        let active = self.active.as_ref().ok_or_else(|| {
+            anyhow::anyhow!(
+                self.language
+                    .text("Selecione um caderno", "Select a notebook")
+            )
+        })?;
         active.search(query, DEFAULT_LIMIT)
     }
 
@@ -302,7 +341,15 @@ impl App {
                 Ok(()) => {
                     self.scope_screen = None;
                     self.refresh_sidebar();
-                    self.notice(format!("Escopo salvo · {}", self.scope_label), false);
+                    self.notice(
+                        localized!(
+                            self.language,
+                            "Escopo salvo · {}",
+                            "Search scope saved · {}",
+                            self.scope_label
+                        ),
+                        false,
+                    );
                     if let Some(settings) = &mut self.settings {
                         settings.scope_saved(&self.scope_label);
                     }
@@ -326,7 +373,7 @@ impl App {
 
     fn open_scope(&mut self) {
         if let Some(catalog) = &self.catalog {
-            match ScopeScreen::new(catalog) {
+            match ScopeScreen::new(catalog, self.language) {
                 Ok(screen) => self.scope_screen = Some(screen),
                 Err(error) => {
                     if let Some(settings) = &mut self.settings {
@@ -343,11 +390,21 @@ impl App {
         let Some(active) = &self.active else { return };
         match active.remove_indexed(path) {
             Ok(chunks) => match self.refresh_index() {
-                Ok(()) if chunks == 0 => self.notice("O documento já saiu do índice.", false),
+                Ok(()) if chunks == 0 => self.notice(
+                    self.language.text(
+                        "O documento já saiu do índice.",
+                        "The document is already out of the index.",
+                    ),
+                    false,
+                ),
                 Ok(()) => {
                     self.scroll = 0;
                     self.notice(
-                        format!("Documento desindexado · {chunks} trecho(s) removido(s)"),
+                        localized!(
+                            self.language,
+                            "Documento desindexado · {chunks} trecho(s) removido(s)",
+                            "Document removed from index · {chunks} excerpt(s) removed"
+                        ),
                         false,
                     );
                 }
@@ -492,10 +549,9 @@ impl App {
                     return;
                 };
                 let scope = self.catalog_enabled().then_some(self.scope_label.as_str());
-                match active
-                    .index_settings()
-                    .and_then(|saved| SettingsScreen::new(saved, scope, self.color_theme))
-                {
+                match active.index_settings().and_then(|saved| {
+                    SettingsScreen::new(saved, scope, self.color_theme, self.language)
+                }) {
                     Ok(settings) => {
                         self.notebooks = None;
                         self.database_open = false;
@@ -507,7 +563,13 @@ impl App {
             MenuAction::Notebooks => {
                 let Some(catalog) = &self.catalog else { return };
                 if self.import.as_ref().is_some_and(ImportScreen::is_running) {
-                    self.notice("Aguarde a importação para trocar de caderno.", true);
+                    self.notice(
+                        self.language.text(
+                            "Aguarde a importação para trocar de caderno.",
+                            "Wait for the import to finish before switching notebooks.",
+                        ),
+                        true,
+                    );
                 } else {
                     match CatalogScreen::new(catalog, self.notebook_path()) {
                         Ok(screen) => {
@@ -566,7 +628,12 @@ impl App {
             && settings.has_changes()
         {
             settings.notify(
-                "Pressione s para salvar ou Esc para descartar.".to_owned(),
+                self.language
+                    .text(
+                        "Pressione s para salvar ou Esc para descartar.",
+                        "Press s to save or Esc to discard.",
+                    )
+                    .to_owned(),
                 true,
             );
         } else if let Some(action) = action {
@@ -613,13 +680,24 @@ impl App {
             {
                 self.focus_library(LibraryFocus::Documents);
             } else if self.import.as_ref().is_some_and(ImportScreen::is_running) {
-                self.notice("Aguarde a importação para trocar de caderno.", true);
+                self.notice(
+                    self.language.text(
+                        "Aguarde a importação para trocar de caderno.",
+                        "Wait for the import to finish before switching notebooks.",
+                    ),
+                    true,
+                );
             } else {
                 let outcome = record
                     .notebook
                     .record()
                     .and_then(|record| {
-                        record.ok_or_else(|| anyhow::anyhow!("Caderno indisponível."))
+                        record.ok_or_else(|| {
+                            anyhow::anyhow!(
+                                self.language
+                                    .text("Caderno indisponível.", "Notebook unavailable.")
+                            )
+                        })
                     })
                     .and_then(|record| self.activate_notebook(record));
                 if let Err(error) = outcome {
@@ -655,6 +733,10 @@ impl App {
                     self.refresh_sidebar();
                 }
                 SettingsAction::OpenScope => self.open_scope(),
+                SettingsAction::SaveLanguage(language) => match language.save() {
+                    Ok(()) => self.set_language(language),
+                    Err(error) => settings.notify(format!("{error:#}"), true),
+                },
                 SettingsAction::SaveTheme(theme) => match theme.save() {
                     Ok(()) => {
                         self.color_theme = theme;
@@ -741,7 +823,13 @@ impl App {
                 if self.view == View::Library && self.library_focus == LibraryFocus::Documents =>
             {
                 if self.import.as_ref().is_some_and(ImportScreen::is_running) {
-                    self.notice("Aguarde a importação em andamento para desindexar.", true);
+                    self.notice(
+                        self.language.text(
+                            "Aguarde a importação em andamento para desindexar.",
+                            "Wait for the import to finish before removing entries.",
+                        ),
+                        true,
+                    );
                 } else if let Some(document) = self.documents.get(self.selected) {
                     self.prompt = Some(Prompt::Remove(document.path.clone()));
                 }

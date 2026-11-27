@@ -26,7 +26,11 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
     }
     if area.width < 32 || area.height < 12 {
         frame.render_widget(
-            Paragraph::new("Amplie o terminal · q para sair").wrap(Wrap { trim: true }),
+            Paragraph::new(theme.tr(
+                "Amplie o terminal · q para sair",
+                "Enlarge the terminal · q to quit",
+            ))
+            .wrap(Wrap { trim: true }),
             area,
         );
         return;
@@ -50,11 +54,19 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
     let mut tab_lines = Vec::new();
     let mut line = Line::default();
     for (action, shortcut, label) in [
-        (MenuAction::Library, "l", "Biblioteca"),
-        (MenuAction::Search, "p", "Busca"),
+        (MenuAction::Library, "l", theme.tr("Biblioteca", "Library")),
+        (MenuAction::Search, "p", theme.tr("Busca", "Search")),
         (MenuAction::Notebooks, "b", "Notebooks"),
-        (MenuAction::Settings, "c", "Configurações"),
-        (MenuAction::Database, "m", "Banco de dados"),
+        (
+            MenuAction::Settings,
+            "c",
+            theme.tr("Configurações", "Settings"),
+        ),
+        (
+            MenuAction::Database,
+            "m",
+            theme.tr("Banco de dados", "Database"),
+        ),
     ] {
         if action == MenuAction::Notebooks && !app.catalog_enabled() {
             continue;
@@ -113,23 +125,37 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
 
     if let Some(prompt) = &app.prompt {
         let label = match prompt {
-            Prompt::Search => " Buscar › ",
-            Prompt::Import => " Arquivo ou pasta / URL › ",
+            Prompt::Search => theme.tr(" Buscar › ", " Search › "),
+            Prompt::Import => theme.tr(" Arquivo ou pasta / URL › ", " File, folder or URL › "),
             Prompt::Remove(path) => {
                 frame.render_widget(
                     Paragraph::new(vec![
                         Line::styled(
-                            format!("  Desindexar {}?", file_label(path)),
+                            localized!(
+                                theme.language,
+                                "  Desindexar {}?",
+                                "  Remove {} from the index?",
+                                file_label(path)
+                            ),
                             theme.bold(theme.warning),
                         ),
-                        Line::styled("  O arquivo original será preservado.", inactive),
+                        Line::styled(
+                            theme.tr(
+                                "  O arquivo original será preservado.",
+                                "  The original file will be preserved.",
+                            ),
+                            inactive,
+                        ),
                     ]),
                     status,
                 );
                 draw_shortcuts(
                     frame,
                     shortcuts,
-                    "Enter desindexar   Esc cancelar",
+                    theme.tr(
+                        "Enter desindexar   Esc cancelar",
+                        "Enter remove from index   Esc cancel",
+                    ),
                     inactive,
                 );
                 return;
@@ -148,19 +174,39 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
             ]),
             status,
         );
-        draw_shortcuts(frame, shortcuts, "Enter confirmar   Esc cancelar", inactive);
+        draw_shortcuts(
+            frame,
+            shortcuts,
+            theme.tr(
+                "Enter confirmar   Esc cancelar",
+                "Enter confirm   Esc cancel",
+            ),
+            inactive,
+        );
     } else {
         let notice = if app.warning && !app.notice.is_empty() {
             app.notice.clone()
         } else if let Some(import) = &app.import {
             if import.is_running() {
-                "Importação em andamento · i acompanhar".to_owned()
+                theme
+                    .tr(
+                        "Importação em andamento · i acompanhar",
+                        "Import in progress · i to view",
+                    )
+                    .to_owned()
             } else {
-                "Relatório de importação disponível · i abrir".to_owned()
+                theme
+                    .tr(
+                        "Relatório de importação disponível · i abrir",
+                        "Import report available · i to open",
+                    )
+                    .to_owned()
             }
         } else if app.notice.is_empty() && app.view == View::Search && !app.query.is_empty() {
-            format!(
+            localized!(
+                theme.language,
                 "{} trecho(s) para “{}”",
+                "{} result(s) for “{}”",
                 app.results.len(),
                 one_line(&app.query)
             )
@@ -178,16 +224,22 @@ pub(super) fn draw(frame: &mut Frame, app: &mut App, theme: &Theme, resources: &
             status,
         );
         let keys = match (app.view, app.library_focus) {
-            (View::Search, _) => "Tab próxima aba   / buscar   ↑↓ navegar   PgUp/PgDn ler",
-            (View::Library, LibraryFocus::Notebooks) => {
-                "Tab foco   ↑↓ selecionar   Enter abrir   PgUp/PgDn ler"
-            }
-            (View::Library, LibraryFocus::Agents) => {
-                "Tab busca   ↑↓ sessões   PgUp/PgDn rolar   Esc documentos"
-            }
-            (View::Library, LibraryFocus::Documents) => {
-                "Tab agentes   / buscar   i importar   d desindexar   q sair"
-            }
+            (View::Search, _) => theme.tr(
+                "Tab próxima aba   / buscar   ↑↓ navegar   PgUp/PgDn ler",
+                "Tab next tab   / search   ↑↓ navigate   PgUp/PgDn scroll",
+            ),
+            (View::Library, LibraryFocus::Notebooks) => theme.tr(
+                "Tab foco   ↑↓ selecionar   Enter abrir   PgUp/PgDn ler",
+                "Tab switch focus   ↑↓ select   Enter open   PgUp/PgDn scroll",
+            ),
+            (View::Library, LibraryFocus::Agents) => theme.tr(
+                "Tab busca   ↑↓ sessões   PgUp/PgDn rolar   Esc documentos",
+                "Tab search   ↑↓ sessions   PgUp/PgDn scroll   Esc documents",
+            ),
+            (View::Library, LibraryFocus::Documents) => theme.tr(
+                "Tab agentes   / buscar   i importar   d desindexar   q sair",
+                "Tab agents   / search   i import   d remove from index   q quit",
+            ),
         };
         draw_shortcuts(frame, shortcuts, keys, inactive);
     }
@@ -221,9 +273,12 @@ fn header(app: &App, theme: &Theme, resources: &Resources, width: u16) -> Paragr
     let separator = Span::styled("  │  ", muted);
     let mut lines = Vec::new();
     for (label, value) in [
-        ("RAM", resources.memory()),
-        ("Disco ocupado", resources.disk()),
-        ("Busca", one_line(&app.scope_label)),
+        ("RAM", resources.memory(theme.language)),
+        (
+            theme.tr("Disco ocupado", "Disk usage"),
+            resources.disk(theme.language),
+        ),
+        (theme.tr("Busca", "Search"), one_line(&app.scope_label)),
     ] {
         let field = Line::from(vec![
             Span::styled(label, theme.bold(theme.purple)),
