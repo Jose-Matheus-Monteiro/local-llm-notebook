@@ -1,6 +1,6 @@
 use super::{Notebook, SCHEMA};
 use crate::ingest;
-use crate::model::{ImportReport, IndexedDocument};
+use crate::model::{ImportEntry, ImportOutcome, ImportProgress, ImportUpdate, IndexedStats};
 use crate::platform::files::resolve_source;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{OpenFlags, TransactionBehavior, params};
@@ -8,22 +8,30 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 use walkdir::{DirEntry, WalkDir};
 
 impl Notebook {
-    pub fn import(&self, inputs: &[PathBuf]) -> ImportReport {
-        let mut report = ImportReport::default();
+    pub fn import(&self, inputs: &[PathBuf], mut update: impl FnMut(ImportUpdate)) {
         let mut seen = HashSet::new();
+        let mut files = Vec::new();
+        let mut roots = Vec::new();
+        update(ImportUpdate::Progress(ImportProgress::Discovering));
         for input in inputs {
             let path = match fs::canonicalize(input) {
                 Ok(path) => path,
                 Err(error) => {
-                    report.errors.push(format!("{}: {error}", input.display()));
+                    update(ImportUpdate::Entry(ImportEntry {
+                        path: input.display().to_string(),
+                        outcome: ImportOutcome::Failed(error.to_string()),
+                    }));
                     continue;
                 }
             };
             if !path.is_dir() {
-                self.record_document(&path, &mut seen, &mut report);
+                if seen.insert(path.clone()) {
+                    files.push(path);
+                }
                 continue;
             }
             let mut complete = true;
@@ -34,39 +42,69 @@ impl Notebook {
             {
                 match entry {
                     Ok(entry) if entry.file_type().is_file() && ingest::supported(entry.path()) => {
-                        self.record_document(entry.path(), &mut seen, &mut report);
+                        let path = entry.into_path();
+                        if seen.insert(path.clone()) {
+                            files.push(path);
+                        }
                     }
                     Ok(_) => (),
                     Err(error) => {
                         complete = false;
-                        report.errors.push(error.to_string());
+                        update(ImportUpdate::Entry(ImportEntry {
+                            path: error.path().unwrap_or(&path).display().to_string(),
+                            outcome: ImportOutcome::Failed(
+                                error
+                                    .io_error()
+                                    .map_or_else(|| error.to_string(), ToString::to_string),
+                            ),
+                        }));
                     }
                 }
             }
             if complete {
-                match self.prune_missing(&path) {
-                    Ok(removed) => report.removed += removed,
-                    Err(error) => report.errors.push(format!("{}: {error:#}", path.display())),
-                }
+                roots.push(path);
             }
         }
-        report
-    }
-
-    fn record_document(&self, path: &Path, seen: &mut HashSet<PathBuf>, report: &mut ImportReport) {
-        if !seen.insert(path.to_path_buf()) {
-            return;
-        }
-        match self.ingest(path) {
-            Ok(chunks) => report.documents.push(IndexedDocument {
+        drop(seen);
+        let total = files.len();
+        for (completed, path) in files.into_iter().enumerate() {
+            update(ImportUpdate::Progress(ImportProgress::Indexing {
+                path: path.clone(),
+                completed,
+                total,
+            }));
+            let outcome = match self.ingest(&path) {
+                Ok(stats) => ImportOutcome::Indexed(stats),
+                Err(error) => ImportOutcome::Failed(format!("{error:#}")),
+            };
+            update(ImportUpdate::Entry(ImportEntry {
                 path: path.display().to_string(),
-                chunks,
-            }),
-            Err(error) => report.errors.push(format!("{}: {error:#}", path.display())),
+                outcome,
+            }));
+        }
+        if !roots.is_empty() {
+            update(ImportUpdate::Progress(ImportProgress::Cleaning { total }));
+        }
+        for path in roots {
+            match self.prune_missing(&path) {
+                Ok(removed) => {
+                    for path in removed {
+                        update(ImportUpdate::Entry(ImportEntry {
+                            path,
+                            outcome: ImportOutcome::Removed,
+                        }));
+                    }
+                }
+                Err(error) => update(ImportUpdate::Entry(ImportEntry {
+                    path: path.display().to_string(),
+                    outcome: ImportOutcome::Failed(format!("{error:#}")),
+                })),
+            }
         }
     }
 
-    fn ingest(&self, path: &Path) -> Result<usize> {
+    fn ingest(&self, path: &Path) -> Result<IndexedStats> {
+        let started = Instant::now();
         let source = path
             .to_str()
             .context("O caminho do documento precisa estar em UTF-8")?;
@@ -74,26 +112,34 @@ impl Notebook {
             .file_name()
             .and_then(|name| name.to_str())
             .context("Nome de arquivo inválido")?;
-        let sections = ingest::extract(path)?;
+        let extraction = ingest::extract(path)?;
         ensure!(
-            sections
+            extraction
+                .sections
                 .iter()
                 .any(|section| !section.text.trim().is_empty()),
             "Nenhum texto extraível"
         );
+        let characters = if extraction.used_placeholder {
+            0
+        } else {
+            extraction
+                .sections
+                .iter()
+                .map(|section| section.text.trim().chars().count())
+                .sum()
+        };
 
         let mut connection = self.writer()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        ensure!(
-            fs::metadata(path)?.is_file(),
-            "O documento mudou durante a indexação"
-        );
+        let metadata = fs::metadata(path)?;
+        ensure!(metadata.is_file(), "O documento mudou durante a indexação");
         transaction.execute(SCHEMA, [])?;
-        transaction.execute("DELETE FROM chunks WHERE path = ?", [source])?;
+        let replaced = transaction.execute("DELETE FROM chunks WHERE path = ?", [source])? > 0;
         let mut count = 0;
         {
             let mut insert = transaction.prepare("INSERT INTO chunks VALUES (?, ?, ?, ?, ?, ?)")?;
-            for section in sections {
+            for section in extraction.sections {
                 for chunk in ingest::chunks(&section.text) {
                     // A tabela mantém compatibilidade com índices antigos. Para mídia, o par
                     // de posições guarda milissegundos; os demais formatos guardam linhas.
@@ -114,12 +160,20 @@ impl Notebook {
         }
         ensure!(count > 0, "Nenhum trecho extraível");
         transaction.commit()?;
-        Ok(count)
+        Ok(IndexedStats {
+            chunks: count,
+            source_bytes: metadata.len(),
+            characters,
+            elapsed: started.elapsed(),
+            replaced,
+            used_placeholder: extraction.used_placeholder,
+            method: extraction.method,
+        })
     }
 
-    fn prune_missing(&self, root: &Path) -> Result<usize> {
+    fn prune_missing(&self, root: &Path) -> Result<Vec<String>> {
         if self.reader()?.is_none() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let mut connection = self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -128,19 +182,20 @@ impl Notebook {
             "A pasta mudou durante a indexação"
         );
         let paths = {
-            let mut statement = transaction.prepare("SELECT DISTINCT path FROM chunks")?;
+            let mut statement =
+                transaction.prepare("SELECT DISTINCT path FROM chunks ORDER BY path")?;
             statement
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let mut removed = 0;
+        let mut removed = Vec::new();
         {
             let mut delete = transaction.prepare("DELETE FROM chunks WHERE path = ?")?;
             for path in paths
-                .iter()
+                .into_iter()
                 .filter(|path| Path::new(path).starts_with(root))
             {
-                let missing = match fs::symlink_metadata(path) {
+                let missing = match fs::symlink_metadata(&path) {
                     Ok(metadata) => !metadata.is_file(),
                     Err(error)
                         if matches!(
@@ -154,8 +209,8 @@ impl Notebook {
                         return Err(error).with_context(|| format!("Falha ao verificar {path}"));
                     }
                 };
-                if missing && delete.execute([path])? > 0 {
-                    removed += 1;
+                if missing && delete.execute([&path])? > 0 {
+                    removed.push(path);
                 }
             }
         }
@@ -175,6 +230,17 @@ impl Notebook {
         let source = path
             .to_str()
             .context("O caminho do documento precisa estar em UTF-8")?;
+        self.delete_indexed(source)
+    }
+
+    pub fn remove_indexed(&self, source: &str) -> Result<usize> {
+        if self.reader()?.is_none() {
+            return Ok(0);
+        }
+        self.delete_indexed(source)
+    }
+
+    fn delete_indexed(&self, source: &str) -> Result<usize> {
         let connection = self.connect(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         Ok(connection.execute("DELETE FROM chunks WHERE path = ?", [source])?)
     }

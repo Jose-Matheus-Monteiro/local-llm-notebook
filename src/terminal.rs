@@ -1,6 +1,9 @@
 use std::io::{self, IsTerminal};
 use std::path::Path;
 
+pub(crate) mod indexing;
+pub(crate) mod mascot;
+
 pub(crate) fn one_line(text: &str) -> String {
     text.chars()
         .filter(|&character| visible_character(character))

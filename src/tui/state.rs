@@ -1,11 +1,11 @@
-use crate::model::{DEFAULT_LIMIT, ImportReport, IndexedDocument, SearchResult};
+use super::import::ImportScreen;
+use crate::model::{DEFAULT_LIMIT, IndexedDocument, SearchResult};
 use crate::platform::files::input_path;
 use crate::store::Notebook;
 use crate::terminal::one_line;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum View {
@@ -14,10 +14,10 @@ pub(super) enum View {
     Agents,
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum Prompt {
     Search,
     Import,
+    Remove(String),
 }
 
 pub(super) struct App {
@@ -35,14 +35,10 @@ pub(super) struct App {
     pub(super) input: String,
     pub(super) notice: String,
     pub(super) warning: bool,
-    import: Option<Receiver<ImportReport>>,
+    pub(super) import: Option<ImportScreen>,
 }
 
 impl App {
-    pub(super) fn is_importing(&self) -> bool {
-        self.import.is_some()
-    }
-
     pub(super) fn refresh_agents(&mut self) {
         match agents::connected() {
             Ok(agents) => {
@@ -83,6 +79,9 @@ impl App {
     }
 
     pub(super) fn append(&mut self, characters: impl Iterator<Item = char>) {
+        if matches!(self.prompt, Some(Prompt::Remove(_))) {
+            return;
+        }
         // Sanitize only the display. A path may legitimately contain Unicode
         // directional marks, and the original name is needed to open it.
         for character in characters.filter(|character| !character.is_control()) {
@@ -99,10 +98,9 @@ impl App {
         };
         let value = std::mem::take(&mut self.input);
         let value = value.trim();
-        if value.is_empty() {
-            return;
-        }
         match prompt {
+            Prompt::Remove(path) => self.remove_document(&path),
+            _ if value.is_empty() => (),
             Prompt::Search => match self.notebook.search(value, DEFAULT_LIMIT) {
                 Ok(results) => {
                     self.results = results.results;
@@ -118,52 +116,69 @@ impl App {
             },
             Prompt::Import => {
                 let path = input_path(PathBuf::from(value));
-                let notebook = self.notebook.clone();
-                let (sender, receiver) = mpsc::channel();
-                self.import = Some(receiver);
-                self.notice(format!("Indexando {}…", path.display()), false);
-                std::thread::spawn(move || {
-                    let _ = sender.send(notebook.import(&[path]));
-                });
+                self.import = Some(ImportScreen::start(self.notebook.clone(), path));
+                self.notice("", false);
             }
         }
     }
 
-    pub(super) fn check_import(&mut self) -> Result<()> {
-        let Some(import) = &self.import else {
-            return Ok(());
-        };
-        match import.try_recv() {
-            Ok(report) => {
-                self.import = None;
-                self.documents = self.notebook.list()?;
-                if !self.query.is_empty() {
-                    self.results = self.notebook.search(&self.query, DEFAULT_LIMIT)?.results;
+    fn remove_document(&mut self, path: &str) {
+        match self.notebook.remove_indexed(path) {
+            Ok(chunks) => match self.refresh_index() {
+                Ok(()) if chunks == 0 => self.notice("O documento já saiu do índice.", false),
+                Ok(()) => {
+                    self.scroll = 0;
+                    self.notice(
+                        format!("Documento desindexado · {chunks} trecho(s) removido(s)"),
+                        false,
+                    );
                 }
-                self.view = View::Library;
-                self.selected = 0;
-                self.scroll = 0;
-                let mut summary = format!("{} documento(s) indexado(s)", report.documents.len());
-                if report.removed > 0 {
-                    summary.push_str(&format!(" · {} removido(s) do índice", report.removed));
-                }
-                if let Some(first) = report.errors.first() {
-                    summary.push_str(&format!(" · {} falha(s) · {first}", report.errors.len()));
-                }
-                self.notice(summary, !report.errors.is_empty());
-            }
-            Err(TryRecvError::Empty) => (),
-            Err(TryRecvError::Disconnected) => {
-                self.import = None;
-                self.notice("A indexação foi interrompida", true);
-            }
+                Err(error) => self.notice(error.to_string(), true),
+            },
+            Err(error) => self.notice(error.to_string(), true),
         }
+    }
+
+    pub(super) fn check_import(&mut self) {
+        if !self.import.as_mut().is_some_and(ImportScreen::poll) {
+            return;
+        }
+        if let Err(error) = self.refresh_index() {
+            self.notice(error.to_string(), true);
+        }
+    }
+
+    fn refresh_index(&mut self) -> Result<()> {
+        self.documents = self.notebook.list()?;
+        if !self.query.is_empty() {
+            self.results = self.notebook.search(&self.query, DEFAULT_LIMIT)?.results;
+        }
+        let count = match self.view {
+            View::Library => self.documents.len(),
+            View::Search => self.results.len(),
+            View::Agents => self.agents.len(),
+        };
+        self.selected = self.selected.min(count.saturating_sub(1));
         Ok(())
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return true;
+        }
+        if let Some(import) = &mut self.import
+            && import.visible
+        {
+            if key.code == KeyCode::Esc {
+                if import.is_running() {
+                    import.visible = false;
+                } else {
+                    self.import = None;
+                }
+            } else {
+                import.navigate(key.code);
+            }
+            return false;
         }
         if self.prompt.is_some() {
             match key.code {
@@ -212,9 +227,20 @@ impl App {
                 self.prompt = Some(Prompt::Search);
                 self.input.clear();
             }
-            KeyCode::Char('i') if self.import.is_none() => {
-                self.prompt = Some(Prompt::Import);
-                self.input.clear();
+            KeyCode::Char('i') => {
+                if let Some(import) = &mut self.import {
+                    import.visible = true;
+                } else {
+                    self.prompt = Some(Prompt::Import);
+                    self.input.clear();
+                }
+            }
+            KeyCode::Char('d') | KeyCode::Delete if self.view == View::Library => {
+                if self.import.as_ref().is_some_and(ImportScreen::is_running) {
+                    self.notice("Aguarde a importação em andamento para desindexar.", true);
+                } else if let Some(document) = self.documents.get(self.selected) {
+                    self.prompt = Some(Prompt::Remove(document.path.clone()));
+                }
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.selected = self.selected.saturating_sub(1);

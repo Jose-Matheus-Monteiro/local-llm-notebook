@@ -1,6 +1,6 @@
 use super::ffmpeg::decode_wav;
 use crate::ingest::subtitles::parse_srt;
-use crate::model::{MAX_TEXT, Section};
+use crate::model::{MAX_TEXT, Section, SpeechStats};
 use crate::platform::{
     files::{app_data_dir, read_text},
     process::run,
@@ -16,7 +16,7 @@ use std::{
 
 const AUDIO_WINDOW_MS: u64 = 15 * 60 * 1000;
 
-pub(super) fn transcribe(path: &Path, duration: u64) -> Result<Vec<Section>> {
+pub(super) fn transcribe(path: &Path, duration: u64) -> Result<(Vec<Section>, SpeechStats)> {
     let data = app_data_dir().ok();
     let model = env::var_os("LOCAL_NOTEBOOK_WHISPER_MODEL")
         .map(PathBuf::from)
@@ -72,5 +72,10 @@ pub(super) fn transcribe(path: &Path, duration: u64) -> Result<Vec<Section>> {
         let text = read_text(File::open(srt).context("O Whisper não gerou a transcrição SRT")?)?;
         sections.extend(parse_srt(&text, offset)?);
     }
-    Ok(sections)
+    let stats = SpeechStats {
+        model,
+        language,
+        segments: sections.len(),
+    };
+    Ok((sections, stats))
 }

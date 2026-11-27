@@ -105,6 +105,12 @@ local-notebook start
 
 O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta, **`/`** para buscar e **`a`** para ver os agentes conectados. Use **`Tab`** para alternar entre as telas, **`↑` / `↓`** para navegar, **`PgUp` / `PgDn`** para rolar a prévia e **`q`** para sair.
 
+O rato mascote, desenhado com pontos, corre da esquerda para a direita durante os 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_NOTEBOOK_NO_ANIMATION=1 local-notebook start` para ver a abertura com o mascote parado.
+
+Ao confirmar um caminho de importação, o painel abre uma tela com a barra de progresso, o arquivo atual e os totais de arquivos indexados, trechos, falhas e remoções. Selecione um item com **`↑` / `↓`** para ver o caminho e o resultado. O relatório permanece aberto ao terminar. Pressione **`Esc`** para voltar. Se voltar durante a importação, ela continua em segundo plano e **`i`** reabre o relatório. No terminal, `ingest` exibe o resumo direto quando termina antes da primeira atualização de progresso.
+
+Os detalhes do arquivo mostram tamanho, duração do processamento, quantidade de texto extraído e a ferramenta usada. Conforme o formato, mostram também páginas de PDF, atividade de OCR, quadros de vídeo ou o modelo e o idioma da transcrição. Use **`PgUp` / `PgDn`** para rolar. Para desindexar, selecione o documento na **Biblioteca**, pressione **`d`** ou **Delete** e confirme com **Enter**. O arquivo original é preservado e volta ao índice se você importar o arquivo ou a pasta dele novamente.
+
 **Para atualizar uma pasta, execute `ingest` no mesmo caminho novamente.** A leitura é recursiva. Arquivos novos entram no índice, os existentes são atualizados e os removidos da pasta saem do índice. Se a extração de um arquivo falhar, sua versão anterior continua pesquisável.
 
 | Comando | Uso |
@@ -131,6 +137,17 @@ O último comando abre o painel. Pressione **`i`** para informar um arquivo ou u
 Documentos e imagens aceitam até **32 MiB**. Áudio e vídeo aceitam até **2 GiB** e **4 horas**. A transcrição usa a primeira faixa de áudio. O OCR de vídeo usa até **36 quadros**, espaçados em pelo menos **30 segundos**.
 
 O OCR usa português e inglês. Altere com `LOCAL_NOTEBOOK_OCR_LANG`. `LOCAL_NOTEBOOK_PDF_OCR=auto` aplica OCR a páginas vazias ou com imagens quando o Tesseract está disponível. Use `all` em todas as páginas ou `off` para aproveitar apenas o texto selecionável. Reindexe os arquivos depois de habilitar OCR ou transcrição para incluir o conteúdo reconhecido.
+
+### Ajustes de indexação local
+
+| Variável | Efeito |
+| --- | --- |
+| `LOCAL_NOTEBOOK_PDF_OCR` | `auto` por padrão, `all` para analisar todas as páginas ou `off` para usar só o texto nativo do PDF |
+| `LOCAL_NOTEBOOK_OCR_LANG` | Idiomas instalados do Tesseract, como `por`, `eng` ou `por+eng` |
+| `LOCAL_NOTEBOOK_ASR_LANG` | `auto` por padrão ou um idioma fixo da fala, como `pt` |
+| `LOCAL_NOTEBOOK_WHISPER_MODEL` | Caminho para o modelo local usado na transcrição de áudio e vídeo |
+
+O índice e a busca usam SQLite FTS5 com BM25, sem serviços pagos. Os trechos têm até 1.000 caracteres e sobreposição de 120, definidos no código. O modelo Whisper atua na transcrição. Para aplicar ajustes, inicie o painel com as variáveis desejadas e reindexe o material.
 
 ## Conectar um agente
 

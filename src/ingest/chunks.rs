@@ -1,5 +1,5 @@
-const CHUNK_SIZE: usize = 1000;
-const OVERLAP: usize = 120;
+pub const CHUNK_SIZE: usize = 1000;
+pub const OVERLAP: usize = 120;
 
 pub struct Chunk<'a> {
     pub text: &'a str,

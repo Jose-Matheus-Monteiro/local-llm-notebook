@@ -4,8 +4,14 @@ Mudanças do Local Notebook que afetam quem usa, instala ou mantém o projeto. A
 
 ## Não lançado
 
+## 0.2.0 — 2026-11-27
+
 ### Adicionado
 
+- Rato mascote desenhado com pontos. Ele alterna o apoio das patas enquanto atravessa a tela nos 2,4 segundos da abertura. Os atalhos ficam disponíveis quando a abertura termina. Use `LOCAL_NOTEBOOK_NO_ANIMATION=1` para manter o mascote parado.
+- Tela de importação com barra de progresso, arquivo atual, totais e detalhes por arquivo indexado, removido ou com falha. O relatório permanece aberto até você pressionar `Esc` para voltar.
+- Relatório com tamanho, tempo, texto extraído e dados de extração por formato, incluindo páginas de PDF, OCR e modelo de transcrição local.
+- Ação **Desindexar** na Biblioteca com confirmação. A ação remove os trechos pesquisáveis do documento e preserva o arquivo original.
 - Instalador de um comando para Linux com APT, com dependências de PDF, OCR e mídia, Whisper.cpp e modelo multilíngue local.
 - Comando `local-notebook start` para abrir o painel de qualquer pasta após a instalação.
 - Comando `local-notebook agents` e tela **Agentes** para acompanhar as sessões MCP ativas.

@@ -1,0 +1,55 @@
+use super::{Kind, Section};
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub struct Extraction {
+    pub sections: Vec<Section>,
+    pub method: ExtractionMethod,
+    pub used_placeholder: bool,
+}
+
+pub enum ExtractionMethod {
+    Text {
+        lines: usize,
+    },
+    Docx {
+        paragraphs: usize,
+    },
+    Pdf {
+        pages: usize,
+        native_pages: usize,
+        ocr_mode: String,
+        ocr: Option<OcrStats>,
+    },
+    Image {
+        language: String,
+    },
+    Media {
+        kind: Kind,
+        duration_ms: u64,
+        speech: Option<SpeechStats>,
+        ocr: Option<OcrStats>,
+    },
+}
+
+pub struct OcrStats {
+    pub language: String,
+    pub scanned: usize,
+    pub with_text: usize,
+}
+
+pub struct SpeechStats {
+    pub model: PathBuf,
+    pub language: String,
+    pub segments: usize,
+}
+
+pub struct IndexedStats {
+    pub chunks: usize,
+    pub source_bytes: u64,
+    pub characters: usize,
+    pub elapsed: Duration,
+    pub replaced: bool,
+    pub used_placeholder: bool,
+    pub method: ExtractionMethod,
+}

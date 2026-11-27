@@ -1,4 +1,4 @@
-use crate::model::{MAX_TEXT, Section};
+use crate::model::{Extraction, ExtractionMethod, MAX_TEXT, Section};
 use crate::platform::{files::read_text, process::run};
 use anyhow::{Result, ensure};
 use std::env;
@@ -9,26 +9,29 @@ use std::process::Command;
 use std::time::Duration;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-fn ocr_command(input: &Path, psm: &str) -> Result<String> {
-    let language = env::var("LOCAL_NOTEBOOK_OCR_LANG").unwrap_or_else(|_| "por+eng".into());
+pub fn language() -> String {
+    env::var("LOCAL_NOTEBOOK_OCR_LANG").unwrap_or_else(|_| "por+eng".into())
+}
+
+fn ocr_command(input: &Path, psm: &str, language: &str) -> Result<String> {
     let output = run(
         Command::new("tesseract")
             .arg(input)
-            .args(["stdout", "-l", &language, "--psm", psm]),
+            .args(["stdout", "-l", language, "--psm", psm]),
         Duration::from_secs(90),
         MAX_TEXT,
     )?;
     read_text(output).map(|text| text.replace('\u{c}', "\n"))
 }
 
-pub fn ocr_png(bytes: &[u8], psm: &str) -> Result<String> {
+pub fn ocr_png(bytes: &[u8], psm: &str, language: &str) -> Result<String> {
     let mut file = tempfile::Builder::new().suffix(".png").tempfile()?;
     file.write_all(bytes)?;
     file.flush()?;
-    ocr_command(file.path(), psm)
+    ocr_command(file.path(), psm, language)
 }
 
-pub fn image_sections(path: &Path) -> Result<Vec<Section>> {
+pub fn image_sections(path: &Path) -> Result<Extraction> {
     let mut header = [0; 12];
     File::open(path)?.read_exact(&mut header)?;
     let format = header.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -39,15 +42,21 @@ pub fn image_sections(path: &Path) -> Result<Vec<Section>> {
             .any(|magic| header.starts_with(*magic))
         || (header.starts_with(b"RIFF") && &header[8..] == b"WEBP");
     ensure!(format, "O conteúdo do arquivo não é uma imagem suportada");
-    let text = ocr_command(path, "11")?;
-    Ok(vec![Section::text(
-        if text.trim().is_empty() {
-            "Imagem sem texto reconhecível.".into()
-        } else {
-            text
-        },
-        None,
-    )])
+    let language = language();
+    let text = ocr_command(path, "11", &language)?;
+    let used_placeholder = text.trim().is_empty();
+    Ok(Extraction {
+        sections: vec![Section::text(
+            if used_placeholder {
+                "Imagem sem texto reconhecível.".into()
+            } else {
+                text
+            },
+            None,
+        )],
+        method: ExtractionMethod::Image { language },
+        used_placeholder,
+    })
 }
 
 pub fn normalized(text: &str) -> String {

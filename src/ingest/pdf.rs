@@ -1,5 +1,5 @@
-use super::ocr::{normalized, ocr_png};
-use crate::model::{MAX_TEXT, Section};
+use super::ocr::{language, normalized, ocr_png};
+use crate::model::{Extraction, ExtractionMethod, MAX_TEXT, OcrStats, Section};
 use crate::platform::{
     files::read_text,
     process::{available, run, run_with_input},
@@ -54,7 +54,7 @@ fn render_page(
     Ok(image)
 }
 
-pub fn sections(path: &Path) -> Result<Vec<Section>> {
+pub fn sections(path: &Path) -> Result<Extraction> {
     let raw = read_text(run(
         Command::new("pdftotext")
             .args(["-enc", "UTF-8"])
@@ -89,14 +89,25 @@ pub fn sections(path: &Path) -> Result<Vec<Section>> {
     }
     let mut sections = Vec::new();
     let mut bytes = 0u64;
+    let page_count = pages.len();
+    let mut native_pages = 0;
+    let mut ocr = use_ocr.then(|| OcrStats {
+        language: language(),
+        scanned: 0,
+        with_text: 0,
+    });
     for (index, native) in pages.into_iter().enumerate() {
         let page = index + 1;
+        native_pages += usize::from(!native.trim().is_empty());
         bytes += native.len() as u64;
         sections.push(Section::text(native.to_owned(), Some(page)));
-        if use_ocr && (mode == "all" || native.trim().is_empty() || image_pages.contains(&page)) {
+        if let Some(stats) = &mut ocr
+            && (mode == "all" || native.trim().is_empty() || image_pages.contains(&page))
+        {
             let recognized = ocr_png(
                 &render_page(path, None, page, 2200, 16 * 1024 * 1024)?,
                 "11",
+                &stats.language,
             )?;
             let existing = format!(" {} ", normalized(native));
             let additional = recognized
@@ -109,15 +120,28 @@ pub fn sections(path: &Path) -> Result<Vec<Section>> {
                 .join("\n");
             bytes += additional.len() as u64;
             ensure!(bytes <= MAX_TEXT, "O texto extraído excede 32 MiB");
+            stats.scanned += 1;
+            stats.with_text += usize::from(!additional.is_empty());
             sections.push(Section::text(additional, Some(page)));
         }
     }
+    let mut used_placeholder = false;
     if sections.iter().all(|s| s.text.trim().is_empty()) {
         if use_ocr {
             sections.push(Section::text("PDF sem texto reconhecível.".into(), Some(1)));
+            used_placeholder = true;
         } else if mode != "off" {
             bail!("O PDF precisa de OCR. Instale Tesseract e indexe novamente");
         }
     }
-    Ok(sections)
+    Ok(Extraction {
+        sections,
+        method: ExtractionMethod::Pdf {
+            pages: page_count,
+            native_pages,
+            ocr_mode: mode,
+            ocr,
+        },
+        used_placeholder,
+    })
 }

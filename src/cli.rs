@@ -1,6 +1,6 @@
-use crate::model::{DEFAULT_LIMIT, MAX_RESULTS};
+use crate::model::{DEFAULT_LIMIT, ImportOutcome, MAX_RESULTS};
 use crate::platform::files::{default_db, input_path};
-use crate::terminal::{file_label, heading, one_line, readable, styled};
+use crate::terminal::{file_label, heading, indexing, one_line, readable, styled};
 use crate::{agents, mcp, store::Notebook, tui};
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand, builder::Styles, builder::styling::AnsiColor};
@@ -102,25 +102,27 @@ pub fn run() -> Result<bool> {
         Command::Ingest { paths } => {
             heading("INDEXAÇÃO");
             let paths = paths.into_iter().map(input_path).collect::<Vec<_>>();
-            let report = notebook.import(&paths);
-            for item in &report.documents {
-                println!(
-                    "{}  {}  {}",
-                    styled("✓", "1;92"),
-                    one_line(&item.path),
-                    styled(&format!("{} trechos", item.chunks), "90")
-                );
+            let report = indexing::run_cli(notebook, paths)?;
+            for item in &report.entries {
+                if let ImportOutcome::Indexed(ref stats) = item.outcome {
+                    println!(
+                        "{}  {}  {}",
+                        styled("✓", "1;92"),
+                        one_line(&item.path),
+                        styled(&format!("{} trechos", stats.chunks), "90")
+                    );
+                }
             }
-            for error in &report.errors {
-                eprintln!("×  {}", one_line(error));
+            for item in &report.entries {
+                if let ImportOutcome::Failed(ref error) = item.outcome {
+                    eprintln!("×  {}: {}", one_line(&item.path), one_line(error));
+                }
             }
             println!(
                 "\n{} documento(s) indexado(s) · {} removido(s) do índice · {} falha(s)",
-                report.documents.len(),
-                report.removed,
-                report.errors.len()
+                report.indexed, report.removed, report.failed
             );
-            return Ok(report.errors.is_empty());
+            return Ok(report.failed == 0);
         }
         Command::List => {
             let documents = notebook.list()?;

@@ -1,3 +1,6 @@
+mod extraction;
+
+pub use extraction::{Extraction, ExtractionMethod, IndexedStats, OcrStats, SpeechStats};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::Path;
@@ -131,7 +134,53 @@ pub struct IndexedDocument {
 
 #[derive(Default)]
 pub struct ImportReport {
-    pub documents: Vec<IndexedDocument>,
+    pub entries: Vec<ImportEntry>,
+    pub indexed: usize,
+    pub chunks: usize,
     pub removed: usize,
-    pub errors: Vec<String>,
+    pub failed: usize,
+}
+
+impl ImportReport {
+    pub fn add(&mut self, entry: ImportEntry) {
+        match entry.outcome {
+            ImportOutcome::Indexed(ref stats) => {
+                self.indexed += 1;
+                self.chunks += stats.chunks;
+            }
+            ImportOutcome::Removed => self.removed += 1,
+            ImportOutcome::Failed(_) => self.failed += 1,
+        }
+        self.entries.push(entry);
+    }
+}
+
+pub struct ImportEntry {
+    pub path: String,
+    pub outcome: ImportOutcome,
+}
+
+pub enum ImportOutcome {
+    Indexed(IndexedStats),
+    Removed,
+    Failed(String),
+}
+
+pub enum ImportUpdate {
+    Progress(ImportProgress),
+    Entry(ImportEntry),
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum ImportProgress {
+    #[default]
+    Discovering,
+    Indexing {
+        path: std::path::PathBuf,
+        completed: usize,
+        total: usize,
+    },
+    Cleaning {
+        total: usize,
+    },
 }

@@ -4,10 +4,10 @@ mod ocr;
 pub(crate) mod pdf;
 mod subtitles;
 
-use crate::model::{Kind, Section};
+use crate::model::{Extraction, ExtractionMethod, Kind, Section};
 use crate::platform::files::{self, read_text};
 use anyhow::{Context, Result, ensure};
-pub use chunks::chunks;
+pub use chunks::{CHUNK_SIZE, OVERLAP, chunks};
 use std::fs::File;
 use std::path::Path;
 use zip::ZipArchive;
@@ -18,7 +18,7 @@ pub fn supported(path: &Path) -> bool {
     Kind::from_path(path).is_some()
 }
 
-fn docx_text(file: File) -> Result<String> {
+fn docx_text(file: File) -> Result<(String, usize)> {
     let mut archive = ZipArchive::new(file).context("DOCX inválido")?;
     let entry = archive
         .by_name("word/document.xml")
@@ -36,25 +36,35 @@ fn docx_text(file: File) -> Result<String> {
                 .collect()
         })
         .collect();
-    Ok(paragraphs.join("\n"))
+    Ok((paragraphs.join("\n"), paragraphs.len()))
 }
 
-pub fn extract(path: &Path) -> Result<Vec<Section>> {
+pub fn extract(path: &Path) -> Result<Extraction> {
     let kind = Kind::from_path(path).context("Formato de arquivo não suportado")?;
     files::check_source(path, kind)?;
     match kind {
         Kind::Pdf => pdf::sections(path),
         Kind::Image => ocr::image_sections(path),
         Kind::Audio | Kind::Video => av::sections(path, kind),
-        Kind::Docx => Ok(vec![Section::text(docx_text(File::open(path)?)?, None)]),
+        Kind::Docx => {
+            let (text, paragraphs) = docx_text(File::open(path)?)?;
+            Ok(Extraction {
+                sections: vec![Section::text(text, None)],
+                method: ExtractionMethod::Docx { paragraphs },
+                used_placeholder: false,
+            })
+        }
         Kind::Text => {
             let text = read_text(File::open(path)?)?;
             ensure!(!text.contains('\0'), "O arquivo contém dados binários");
             let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-            Ok(vec![Section::text(
-                text.replace("\r\n", "\n").replace('\r', "\n"),
-                None,
-            )])
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            let lines = text.lines().count();
+            Ok(Extraction {
+                sections: vec![Section::text(text, None)],
+                method: ExtractionMethod::Text { lines },
+                used_placeholder: false,
+            })
         }
     }
 }
