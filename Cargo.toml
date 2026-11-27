@@ -5,6 +5,7 @@ edition = "2024"
 description = "Caderno local de documentos com busca SQLite e MCP via stdio"
 license = "MIT"
 readme = "README.md"
+repository = "https://github.com/Jose-Matheus-Monteiro/local-llm-notebook"
 exclude = [".notebook/", "*.sqlite3", "*.sqlite3-*", "__pycache__/"]
 
 [dependencies]

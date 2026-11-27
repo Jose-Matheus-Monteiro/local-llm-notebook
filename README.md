@@ -1,40 +1,70 @@
+<div align="center">
+
 # Local Notebook
 
-Caderno local de documentos para o terminal. Indexe seus arquivos, explore os trechos encontrados e disponibilize a busca para agentes compatíveis com MCP via `stdio`.
+**Pesquise seus arquivos no terminal e use os trechos como contexto para a sua IA.**
+
+![Rust](https://img.shields.io/badge/Rust-2024-dc6642?style=flat-square&logo=rust&logoColor=white)
+![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5-167eaa?style=flat-square&logo=sqlite&logoColor=white)
+![MCP stdio](https://img.shields.io/badge/MCP-stdio-23a47d?style=flat-square)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-a196ff?style=flat-square)](LICENSE)
+
+[Instalação](#instalação) · [Como usar](#como-usar) · [Conectar um agente](#conectar-um-agente) · [Banco de dados](#banco-de-dados) · [Changelog](CHANGELOG.md)
+
+</div>
+
+![Painel do Local Notebook mostrando uma busca por reembolso, a lista de resultados e a prévia da fonte](docs/terminal.png)
+
+O **Local Notebook** cria um índice pesquisável de documentos, imagens, áudio e vídeo. A busca devolve o trecho e sua localização, como uma página de PDF ou o tempo de uma fala em vídeo. Use o painel para explorar o acervo ou conecte agentes como Codex, Claude Code e OpenCode por **MCP via `stdio`**.
 
 ## Instalação
 
-Use o Rust estável com Cargo. Para compilar a partir do código, tenha também um compilador C disponível para o SQLite embutido (`build-essential` no Ubuntu).
+Tenha **Rust estável**, **Cargo**, **Git** e um **compilador C** para compilar o SQLite embutido. No Ubuntu, o pacote `build-essential` fornece o compilador. O projeto foi validado no Linux.
 
 ```bash
-# No diretório do projeto
-cargo install --path . --locked
+cargo install --git https://github.com/Jose-Matheus-Monteiro/local-llm-notebook.git --locked
 local-notebook --version
 ```
 
-Depois que o repositório estiver público, será possível instalar diretamente pelo Git. Troque a URL pelo endereço do repositório.
+Se já tiver clonado o projeto, instale a partir da raiz com `cargo install --path . --locked`. O Cargo normalmente instala o comando em `~/.cargo/bin`. Inclua essa pasta no `PATH` se o terminal não encontrar `local-notebook`.
+
+<details>
+<summary>Compilar e executar direto do repositório</summary>
 
 ```bash
-cargo install --git https://github.com/USUARIO/REPOSITORIO.git --locked
+cargo build --release --locked
+./target/release/local-notebook
 ```
 
-Para preparar um executável para distribuição, use `cargo build --release --locked`. No Linux, o binário fica em `target/release/local-notebook`. O comando abaixo instala um binário já compilado no diretório do usuário. `~/.local/bin` precisa estar no `PATH` para rodá-lo pelo nome.
+No Linux, você também pode copiar esse binário para `~/.local/bin` com `install -Dm755 ./target/release/local-notebook ~/.local/bin/local-notebook`.
 
-```bash
-install -Dm755 ./target/release/local-notebook ~/.local/bin/local-notebook
-```
+</details>
 
-Para habilitar a leitura de PDFs, o OCR e a preparação de áudio e vídeo, instale as ferramentas locais. No Ubuntu:
+### Requisitos por formato
+
+TXT, Markdown, RST, CSV, TSV, LOG e DOCX funcionam com o binário instalado. Adicione os componentes abaixo conforme o material que você vai indexar.
+
+| Para trabalhar com | Instale |
+| --- | --- |
+| PDF com texto selecionável e prévia da página | **Poppler** (`pdftotext`, `pdfimages` e `pdftoppm`) |
+| Imagens e PDFs escaneados ou com capturas de tela | **Tesseract** e os modelos dos idiomas desejados |
+| Áudio e vídeo, incluindo transcrição | **FFmpeg** (`ffmpeg` e `ffprobe`), **Whisper.cpp** e um modelo Whisper |
+| Quadros de vídeo | **FFmpeg** para abrir quadros e **Tesseract** para pesquisar o texto deles |
+
+No Ubuntu, para instalar Poppler, Tesseract com português e inglês e FFmpeg, use o comando abaixo.
 
 ```bash
 sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng ffmpeg
 ```
 
-### Transcrição de áudio e vídeo
+<details>
+<summary>Configurar a transcrição local com Whisper.cpp</summary>
 
-Use o [Whisper.cpp](https://github.com/ggml-org/whisper.cpp) e um modelo multilíngue. Depois de obter o código do Whisper.cpp, execute na pasta dele:
+Com Git, CMake e um compilador C/C++, compile o `whisper-cli` e baixe o modelo multilíngue `base` uma vez.
 
 ```bash
+git clone https://github.com/ggml-org/whisper.cpp.git
+cd whisper.cpp
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=OFF
 cmake --build build --target whisper-cli --parallel
 sh models/download-ggml-model.sh base
@@ -43,66 +73,130 @@ export LOCAL_NOTEBOOK_WHISPER_BIN="$PWD/build/bin/whisper-cli"
 export LOCAL_NOTEBOOK_WHISPER_MODEL="$PWD/models/ggml-base.bin"
 ```
 
-O notebook procura `whisper-cli` no `PATH` e, no Linux, busca o modelo `ggml-base.bin` em `~/.local/share/local-notebook/models/`, respeitando `XDG_DATA_HOME`. As variáveis acima permitem usar outras localizações. Configure `LOCAL_NOTEBOOK_ASR_LANG=pt` para fixar português. O padrão é detectar o idioma. O download do modelo é feito uma vez e a transcrição roda localmente.
+Essas variáveis valem no terminal atual. Por padrão, o notebook procura `whisper-cli` no `PATH` e o modelo `ggml-base.bin` na subpasta `local-notebook/models/` do diretório local de dados. `LOCAL_NOTEBOOK_ASR_LANG=pt` fixa português. O padrão é detectar o idioma. A transcrição roda localmente. [Documentação do Whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 
-## Interface de terminal
+</details>
 
-```bash
-local-notebook
-```
-
-O painel mostra a biblioteca, os resultados e a prévia do trecho com a fonte. Pressione `i`, digite o caminho de um arquivo ou pasta e confirme com `Enter`. Use `/` para buscar, `Tab` para alternar entre biblioteca e busca, `↑` e `↓` para navegar, `PgUp` e `PgDn` para rolar a prévia e `q` para sair.
-
-Para atualizar uma pasta, indexe o mesmo caminho de novo pelo painel ou pelo comando `ingest`. O notebook percorre as subpastas, adiciona arquivos novos, atualiza os existentes e retira do índice os arquivos que sumiram daquela pasta. Se a extração de um arquivo falhar, os trechos anteriores dele continuam disponíveis e a falha aparece no resumo.
-
-Os comandos avulsos também funcionam em scripts:
+## Como usar
 
 ```bash
 local-notebook ingest ./meus-documentos
-local-notebook list
-local-notebook search "prazo de reembolso" --limit 3
-local-notebook search "prazo de reembolso" --json
-local-notebook remove ./meus-documentos/arquivo-antigo.pdf
+local-notebook search "prazo de reembolso"
+local-notebook
 ```
 
-O índice fica no diretório local de dados do usuário. No Linux, o padrão é `$XDG_DATA_HOME/local-notebook/index.sqlite3` ou `~/.local/share/local-notebook/index.sqlite3` quando `XDG_DATA_HOME` não está definido. Use `--db caminho.sqlite3` para escolher outro caderno. Para consultar um índice da versão Python, aponte `--db` para o caminho absoluto do arquivo `.notebook/index.sqlite3` já existente.
+O último comando abre o painel. Pressione **`i`** para informar um arquivo ou uma pasta e **`/`** para buscar. Use **`Tab`** para alternar entre biblioteca e resultados, **`↑` / `↓`** para navegar, **`PgUp` / `PgDn`** para rolar a prévia e **`q`** para sair.
 
-A busca por palavras-chave usa SQLite FTS5 e ignora acentos. A ingestão aceita:
+**Para atualizar uma pasta, execute `ingest` no mesmo caminho novamente.** A leitura é recursiva. Arquivos novos entram no índice, os existentes são atualizados e os removidos da pasta saem do índice. Se a extração de um arquivo falhar, sua versão anterior continua pesquisável.
 
-| Formato | Conteúdo indexado | Referência |
-|---|---|---|
-| PDF | Texto selecionável e OCR de páginas escaneadas ou com imagens | Página |
-| DOCX | Texto do corpo do documento | Parágrafos |
-| TXT, Markdown, RST, CSV, TSV, LOG | Texto UTF-8 | Linhas |
-| PNG, JPEG, WebP, TIFF, BMP | Texto reconhecido por OCR | Arquivo e linhas do OCR |
-| WAV, MP3, M4A, AAC, FLAC, OGG, Opus, WMA, AIFF | Transcrição da primeira faixa de áudio | Tempo no arquivo |
-| MP4, M4V, MOV, MKV, WebM, AVI, MPEG, WMV, M2TS | Transcrição da primeira faixa de áudio e, com Tesseract, OCR de quadros amostrados | Tempo no vídeo |
+| Comando | Uso |
+| --- | --- |
+| `local-notebook list` | Lista os arquivos indexados |
+| `local-notebook search "termo" --limit 3` | Retorna até três trechos com fontes |
+| `local-notebook search "termo" --json` | Emite resultados JSON para scripts |
+| `local-notebook remove ./documento.pdf` | Retira o arquivo do índice e preserva o original |
+| `local-notebook --db ./projeto.sqlite3 ingest ./docs` | Indexa em um caderno separado |
+| `local-notebook --help` | Mostra os comandos e opções |
 
-Documentos e imagens aceitam até 32 MiB. Áudio e vídeo aceitam até 2 GiB e 4 horas. O OCR usa `por+eng` por padrão. Ajuste com `LOCAL_NOTEBOOK_OCR_LANG`. Em PDFs, `LOCAL_NOTEBOOK_PDF_OCR=auto` (padrão) aplica OCR a páginas vazias ou com imagens se Tesseract estiver disponível. Use `all` para processar todas as páginas ou `off` para usar apenas o texto selecionável. O OCR de vídeo usa até 36 quadros, espaçados em pelo menos 30 segundos. O reconhecimento de fala e de texto pode variar com a qualidade do material.
+### O que pode ser pesquisado
 
-A leitura recursiva ignora arquivos ocultos, links simbólicos e diretórios de dependências ou compilação. Reindexar um arquivo substitui seus trechos após uma extração bem-sucedida. `remove` retira os trechos do índice e preserva o arquivo original.
+| Arquivos | O que a busca retorna |
+| --- | --- |
+| TXT, Markdown, RST, CSV, TSV e LOG em UTF-8 | Texto e número das linhas |
+| DOCX | Texto do corpo e número dos parágrafos |
+| PDF | Texto selecionável ou reconhecido por OCR e número da página |
+| PNG, JPEG, WebP, TIFF e BMP | Texto reconhecido por OCR |
+| WAV, MP3, M4A, AAC, FLAC, OGG, Opus, WMA e AIFF | Fala transcrita e tempo no arquivo |
+| MP4, M4V, MOV, MKV, WebM, AVI, MPEG, WMV e M2TS | Fala transcrita e, com OCR, texto de quadros amostrados, com tempo no vídeo |
 
-## MCP no Codex e no Claude Code
+Documentos e imagens aceitam até **32 MiB**. Áudio e vídeo aceitam até **2 GiB** e **4 horas**. A transcrição usa a primeira faixa de áudio. O OCR de vídeo usa até **36 quadros**, espaçados em pelo menos **30 segundos**.
 
-O agente inicia `local-notebook mcp` como subprocesso e consulta o índice por entrada e saída padrão, sem abrir portas. A ferramenta `search_documents` recebe `query` e um `limit` opcional de 1 a 10. O agente usa o modelo configurado nele para responder. Se o cliente usa um modelo hospedado, ele pode enviar os trechos consultados ao provedor.
+O OCR usa português e inglês. Altere com `LOCAL_NOTEBOOK_OCR_LANG`. `LOCAL_NOTEBOOK_PDF_OCR=auto` aplica OCR a páginas vazias ou com imagens quando o Tesseract está disponível. Use `all` em todas as páginas ou `off` para aproveitar apenas o texto selecionável. Reindexe os arquivos depois de habilitar OCR ou transcrição para incluir o conteúdo reconhecido.
 
-Os resultados de áudio e vídeo incluem `start_ms` e `end_ms`. Para analisar a fonte visual, use `open_visual` com o `path` recebido da busca. Em PDFs, envie também `page`. Em vídeos, envie `at_ms`, por exemplo o `start_ms` retornado na busca. Para imagens, basta o caminho. O cliente precisa aceitar imagens retornadas por ferramentas MCP para encaminhá-las a um modelo com visão.
+## Conectar um agente
+
+Indexe seus arquivos primeiro. O agente inicia `local-notebook mcp` como subprocesso e conversa por entrada e saída padrão, sem abrir uma porta de rede. O agente usa o modelo que você configurar nele para interpretar os resultados.
+
+### Codex
 
 ```bash
-NOTEBOOK_BIN="$(command -v local-notebook)"
-
-codex mcp add local-notebook -- "$NOTEBOOK_BIN" mcp
-claude mcp add --transport stdio local-notebook -- "$NOTEBOOK_BIN" mcp
+codex mcp add local-notebook -- "$(command -v local-notebook)" mcp
+codex mcp list
 ```
 
-Execute o comando do Claude Code no projeto em que deseja usar a ferramenta. Para escolher outro índice, acrescente `--db /caminho/indice.sqlite3` aos argumentos do executável. [MCP no Codex](https://developers.openai.com/codex/mcp) · [MCP no Claude Code](https://code.claude.com/docs/en/mcp)
+Abra uma nova sessão do Codex e use `/mcp` no terminal para conferir a conexão. Se você usa apenas a extensão do VS Code, adicione um servidor **STDIO** nas configurações de MCP da extensão. Informe o caminho absoluto do binário como comando e `mcp` como argumento, depois reinicie a extensão. [Documentação do Codex](https://developers.openai.com/codex/mcp)
 
-Na sessão do agente, experimente pedir “Use `search_documents` para encontrar o procedimento de reembolso e citar os arquivos consultados.”
+### Claude Code
 
-## Estrutura do projeto
+No terminal, na pasta do projeto em que você quer usar a ferramenta, execute os comandos abaixo.
 
-- `src/cli.rs`, `src/tui/` e `src/mcp.rs` são as três interfaces. O painel separa estado, desenho e tema.
-- `src/ingest/` reúne os extratores por formato, a divisão em trechos e os adaptadores de OCR e transcrição.
-- `src/store/` mantém o índice SQLite e separa a atualização de pastas das consultas.
-- `src/model.rs` contém os tipos usados entre essas camadas. `src/visual.rs` verifica a autorização pelo índice antes de abrir uma fonte visual.
-- `src/platform/` concentra o acesso aos arquivos e a execução das ferramentas externas, com limites de tempo e saída e uma lista curta de variáveis de ambiente permitidas.
+```bash
+claude mcp add --transport stdio local-notebook -- "$(command -v local-notebook)" mcp
+claude mcp list
+```
+
+Para disponibilizar o servidor em outros projetos da sua conta, acrescente `--scope user` antes de `local-notebook` no comando de configuração. [Documentação do Claude Code](https://code.claude.com/docs/en/mcp)
+
+### OpenCode v2
+
+```bash
+opencode mcp add local-notebook -- "$(command -v local-notebook)" mcp
+opencode mcp list
+```
+
+Selecione no OpenCode um modelo com suporte a chamadas de ferramentas. Isso também permite usar um modelo local configurado no cliente. [Documentação do OpenCode](https://opencode.ai/docs/mcp-servers/)
+
+### Testar a integração
+
+> Segundo os meus documentos do Local Notebook, qual é o prazo de reembolso? Cite o arquivo e a página ou linha que sustenta a resposta.
+
+O servidor expõe duas ferramentas.
+
+| Ferramenta | Entrada e resultado |
+| --- | --- |
+| `search_documents` | Recebe `query` e um `limit` opcional de 1 a 10. Retorna texto, caminho e página, linhas ou `start_ms` / `end_ms` |
+| `open_visual` | Recebe o `path` retornado pela busca e, para PDF, `page`, ou para vídeo, `at_ms`. Retorna a imagem se a fonte estiver no índice |
+
+Para outro cliente MCP, use o caminho absoluto do executável como comando e `mcp` como argumento. Para consultar um caderno específico, passe `--db /caminho/indice.sqlite3 mcp` como argumentos. A análise visual depende de o cliente aceitar imagens de ferramentas MCP e disponibilizá-las a um modelo com visão.
+
+## Banco de dados
+
+O índice é um arquivo **SQLite embutido**, sem serviço separado. No Linux, o banco fica em `$XDG_DATA_HOME/local-notebook/index.sqlite3` ou, quando a variável está ausente, em `~/.local/share/local-notebook/index.sqlite3`. Use `--db` para escolher outro. Um índice da versão Python pode ser aberto apontando `--db` para o arquivo `.notebook/index.sqlite3` existente.
+
+A tabela virtual `chunks` usa **FTS5** para indexar trechos e nomes de arquivo. A busca é por palavras-chave, ignora acentos e ordena os resultados com **BM25**. Cada trecho carrega o caminho e a página, linhas ou intervalo de tempo correspondente. Os arquivos originais ficam nos seus caminhos, de onde o agente pode pedir uma prévia visual. [Documentação do SQLite FTS5](https://sqlite.org/fts5.html)
+
+A extração e a indexação ocorrem localmente. Se o agente usa um modelo hospedado, os trechos e imagens retornados pela ferramenta podem ser enviados ao provedor do modelo.
+
+## Tecnologias e arquitetura
+
+```mermaid
+flowchart LR
+    A["Arquivos locais"] --> B["Extração de texto, OCR e transcrição"]
+    B --> C[("SQLite FTS5")]
+    C --> D["Busca no terminal"]
+    C --> E["Busca via MCP stdio"]
+    E --> F["Codex, Claude Code ou OpenCode"]
+```
+
+| Camada | Tecnologia |
+| --- | --- |
+| Linguagem e distribuição | **Rust** e **Cargo** |
+| Interface | **Clap** para comandos, **Ratatui** e **Crossterm** para o painel |
+| Integração com agentes | **RMCP** e **Tokio**, com transporte **MCP stdio** |
+| Persistência e busca | **SQLite**, **FTS5** e **rusqlite** |
+| Extração e mídia | **Poppler**, **Tesseract**, **FFmpeg** e **Whisper.cpp** |
+
+O código fica em `src/cli.rs`, `src/tui/` e `src/mcp.rs` para as interfaces, `src/ingest/` para extração, `src/store/` para o índice e `src/platform/` para acesso a arquivos e execução de ferramentas externas. `src/visual.rs` limita a prévia a caminhos do índice.
+
+## Desenvolvimento
+
+Use `develop` para preparar mudanças. `main` contém a versão estável. Valide as alterações antes de enviá-las.
+
+```bash
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
+
+O [AGENTS.md](AGENTS.md) descreve o fluxo de publicação. O [CHANGELOG.md](CHANGELOG.md) registra as mudanças por versão. O projeto é distribuído sob a [licença MIT](LICENSE).

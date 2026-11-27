@@ -2,6 +2,10 @@
 
 Este projeto usa duas branches permanentes. `develop` recebe as mudanças do dia a dia. `main` guarda o código pronto para release. Comece cada mudança conferindo `git status --short --branch` e preserve alterações locais de outras pessoas.
 
+## Changelog obrigatório
+
+Atualize `CHANGELOG.md` na mesma entrega de toda mudança do projeto. Registre em **Não lançado** o que mudou para quem usa, instala ou mantém o Local Notebook. Agrupe as entradas em **Adicionado**, **Alterado**, **Corrigido**, **Removido** ou **Segurança**, conforme o caso. Na release, mova as entradas para uma seção com a versão e a data e mantenha uma seção **Não lançado** para as próximas mudanças.
+
 ## Validação antes de promover uma versão
 
 1. Em `develop`, valide a formatação, a análise estática, os testes e a compilação de release.
@@ -14,7 +18,7 @@ Este projeto usa duas branches permanentes. `develop` recebe as mudanças do dia
    ```
 
 2. Confira a versão com `./target/release/local-notebook --version`. Se a mudança afetar a CLI, o painel ou o MCP, teste o fluxo afetado. Use arquivos de exemplo e um índice temporário.
-3. Ao preparar uma nova versão, alinhe a versão em `Cargo.toml`, `Cargo.lock` e nos metadados do MCP. Registre no README as mudanças que afetam instalação ou uso.
+3. Ao preparar uma nova versão, alinhe a versão em `Cargo.toml`, `Cargo.lock` e nos metadados do MCP. Confira o `CHANGELOG.md` e registre no README as mudanças que afetam instalação ou uso.
 
 ## Release e deploy
 
