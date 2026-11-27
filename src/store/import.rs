@@ -1,18 +1,18 @@
 use super::catalog::{begin_index_write, touch_metadata};
 use super::{
     Notebook, SCHEMA,
-    folders::{FileStamp, forget_file, index_settings_key, record_folder, save_file},
+    folders::{FileStamp, forget_file, index_settings_key, record_folder, save_file, unchanged},
     has_table,
 };
 use crate::ingest;
 use crate::model::{
-    ImportEntry, ImportOutcome, ImportProgress, ImportSource, ImportUpdate, IndexedStats,
-    is_web_address,
+    FileStage, ImportEntry, ImportOutcome, ImportProgress, ImportSource, ImportUpdate,
+    IndexedStats, is_web_address,
 };
-use crate::platform::files::resolve_source;
+use crate::platform::{cancellation, files::resolve_source};
 use crate::settings::IndexSettings;
 use anyhow::{Context, Result, ensure};
-use rusqlite::{OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, params};
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
@@ -26,7 +26,8 @@ impl Notebook {
         inputs: &[ImportSource],
         force: bool,
         mut update: impl FnMut(ImportUpdate),
-    ) {
+    ) -> Result<()> {
+        cancellation::check()?;
         let settings = match self
             .index_settings()
             .and_then(IndexSettings::with_environment)
@@ -41,7 +42,7 @@ impl Notebook {
                         )),
                     }));
                 }
-                return;
+                return cancellation::check();
             }
         };
         let settings_key = match index_settings_key(&settings) {
@@ -53,7 +54,7 @@ impl Notebook {
                         outcome: ImportOutcome::Failed(error.to_string()),
                     }));
                 }
-                return;
+                return cancellation::check();
             }
         };
         let mut explicit = HashSet::new();
@@ -62,6 +63,7 @@ impl Notebook {
         let mut roots = Vec::new();
         update(ImportUpdate::Progress(ImportProgress::Discovering));
         for input in inputs {
+            cancellation::check()?;
             let ImportSource::Local(input) = input else {
                 match ingest::web::parse(&input.label()) {
                     Ok(url) => {
@@ -101,6 +103,7 @@ impl Notebook {
                 .into_iter()
                 .filter_entry(visible)
             {
+                cancellation::check()?;
                 match entry {
                     Ok(entry) if entry.file_type().is_file() && ingest::supported(entry.path()) => {
                         let source = ImportSource::Local(entry.into_path());
@@ -128,29 +131,66 @@ impl Notebook {
         }
         drop(seen);
         let total = files.len();
+        cancellation::check()?;
+        if files.is_empty() && roots.is_empty() {
+            return Ok(());
+        }
+        let mut connection = self.writer()?;
+        let mut transaction = begin_index_write(&mut connection)?;
         for (completed, path) in files.into_iter().enumerate() {
-            update(ImportUpdate::Progress(ImportProgress::Indexing {
-                path: path.clone(),
-                completed,
-                total,
-            }));
+            cancellation::check()?;
+            let mut last_stage = FileStage::Checking;
+            let mut progress = |stage| {
+                last_stage = stage;
+                update(ImportUpdate::Progress(ImportProgress::Indexing {
+                    path: path.clone(),
+                    stage,
+                    completed,
+                    total,
+                }));
+            };
             let incremental =
                 matches!(&path, ImportSource::Local(path) if !force && !explicit.contains(path));
-            let outcome = match self.ingest(&path, &settings, &settings_key, incremental) {
-                Ok(outcome) => outcome,
-                Err(error) => ImportOutcome::Failed(format!("{error:#}")),
+            let savepoint = transaction.savepoint()?;
+            let outcome = match Self::ingest(
+                &savepoint,
+                &path,
+                &settings,
+                &settings_key,
+                incremental,
+                &mut progress,
+            ) {
+                Ok(outcome) => {
+                    savepoint.commit()?;
+                    outcome
+                }
+                Err(error) => {
+                    savepoint.finish()?;
+                    cancellation::check()?;
+                    ImportOutcome::Failed(format!("{error:#}"))
+                }
             };
             update(ImportUpdate::Entry(ImportEntry {
                 path: path.label().into_owned(),
                 outcome,
             }));
+            update(ImportUpdate::Progress(ImportProgress::Indexing {
+                path,
+                stage: last_stage,
+                completed: completed + 1,
+                total,
+            }));
         }
+        cancellation::check()?;
         if !roots.is_empty() {
             update(ImportUpdate::Progress(ImportProgress::Cleaning { total }));
         }
         for path in roots {
-            match self.prune_missing(&path) {
+            cancellation::check()?;
+            let savepoint = transaction.savepoint()?;
+            match Self::prune_missing(&savepoint, &path) {
                 Ok(removed) => {
+                    savepoint.commit()?;
                     for path in removed {
                         update(ImportUpdate::Entry(ImportEntry {
                             path,
@@ -158,35 +198,52 @@ impl Notebook {
                         }));
                     }
                 }
-                Err(error) => update(ImportUpdate::Entry(ImportEntry {
-                    path: path.display().to_string(),
-                    outcome: ImportOutcome::Failed(format!("{error:#}")),
-                })),
+                Err(error) => {
+                    savepoint.finish()?;
+                    cancellation::check()?;
+                    update(ImportUpdate::Entry(ImportEntry {
+                        path: path.display().to_string(),
+                        outcome: ImportOutcome::Failed(format!("{error:#}")),
+                    }));
+                }
             }
         }
+        cancellation::check()?;
         if total != 0 && crate::hybrid::installed().is_some() {
             update(ImportUpdate::Progress(ImportProgress::Embedding { total }));
-            if let Err(error) = self.build_embeddings() {
-                update(ImportUpdate::Entry(ImportEntry {
-                    path: "Busca híbrida".to_owned(),
-                    outcome: ImportOutcome::Failed(format!(
-                        "Os trechos continuam disponíveis por palavras-chave. Falha na vetorização · {error:#}"
-                    )),
-                }));
+            let savepoint = transaction.savepoint()?;
+            match super::semantic::build_import_embeddings(&savepoint) {
+                Ok(()) => savepoint.commit()?,
+                Err(error) => {
+                    savepoint.finish()?;
+                    cancellation::check()?;
+                    update(ImportUpdate::Entry(ImportEntry {
+                        path: "Busca híbrida".to_owned(),
+                        outcome: ImportOutcome::Failed(format!(
+                            "Os trechos continuam disponíveis por palavras-chave. Falha na vetorização · {error:#}"
+                        )),
+                    }));
+                }
             }
         }
+        cancellation::begin_commit()?;
+        update(ImportUpdate::Progress(ImportProgress::Saving { total }));
+        transaction.commit()?;
+        Ok(())
     }
 
     fn ingest(
-        &self,
+        transaction: &Connection,
         target: &ImportSource,
         settings: &IndexSettings,
         settings_key: &str,
         incremental: bool,
+        progress: &mut dyn FnMut(FileStage),
     ) -> Result<ImportOutcome> {
         let stamp = if let ImportSource::Local(path) = target {
+            progress(FileStage::Checking);
             let stamp = FileStamp::read(path)?;
-            if incremental && self.unchanged(path, &stamp, settings_key)? {
+            if incremental && unchanged(transaction, path, &stamp, settings_key)? {
                 return Ok(ImportOutcome::Unchanged);
             }
             Some(stamp)
@@ -206,12 +263,12 @@ impl Notebook {
                 (
                     source,
                     filename.to_owned(),
-                    ingest::extract(path, settings)?,
+                    ingest::extract(path, settings, progress)?,
                     None,
                 )
             }
             ImportSource::Web(link) => {
-                let web = ingest::web::extract(link, settings)?;
+                let web = ingest::web::extract(link, settings, progress)?;
                 let filename = web.origin.title.clone().unwrap_or_else(|| link.clone());
                 (
                     link.as_str(),
@@ -238,8 +295,8 @@ impl Notebook {
                 .sum()
         };
 
-        let mut connection = self.writer()?;
-        let transaction = begin_index_write(&mut connection)?;
+        progress(FileStage::Writing);
+        cancellation::check()?;
         let (source_bytes, web) = if let Some((bytes, origin)) = remote {
             (bytes, Some(Box::new(origin)))
         } else if let ImportSource::Local(path) = target {
@@ -253,7 +310,7 @@ impl Notebook {
             unreachable!("o conteúdo de um link tem metadados");
         };
         transaction.execute(SCHEMA, [])?;
-        forget_embeddings(&transaction, source)?;
+        forget_embeddings(transaction, source)?;
         let replaced = transaction.execute("DELETE FROM chunks WHERE path = ?", [source])? > 0;
         let mut count = 0;
         {
@@ -262,6 +319,7 @@ impl Notebook {
                 for chunk in
                     ingest::chunks(&section.text, settings.chunk_size, settings.chunk_overlap)
                 {
+                    cancellation::check()?;
                     // A tabela mantém compatibilidade com índices antigos. Para mídia, o par
                     // de posições guarda milissegundos; os demais formatos guardam linhas.
                     let (start, end) = section
@@ -280,9 +338,8 @@ impl Notebook {
             }
         }
         ensure!(count > 0, "Nenhum trecho extraível");
-        save_file(&transaction, source, stamp.as_ref(), settings_key)?;
-        touch_metadata(&transaction)?;
-        transaction.commit()?;
+        save_file(transaction, source, stamp.as_ref(), settings_key)?;
+        touch_metadata(transaction)?;
         Ok(ImportOutcome::Indexed(IndexedStats {
             chunks: count,
             chunk_size: settings.chunk_size,
@@ -297,14 +354,12 @@ impl Notebook {
         }))
     }
 
-    fn prune_missing(&self, root: &Path) -> Result<Vec<String>> {
-        let mut connection = self.writer()?;
-        let transaction = begin_index_write(&mut connection)?;
+    fn prune_missing(transaction: &Connection, root: &Path) -> Result<Vec<String>> {
         ensure!(
             fs::metadata(root)?.is_dir(),
             "A pasta mudou durante a indexação"
         );
-        let paths = if has_table(&transaction, "chunks")? {
+        let paths = if has_table(transaction, "chunks")? {
             let mut statement =
                 transaction.prepare("SELECT DISTINCT path FROM chunks ORDER BY path")?;
             statement
@@ -320,6 +375,7 @@ impl Notebook {
                 .into_iter()
                 .filter(|path| !is_web_address(path) && Path::new(path).starts_with(root))
             {
+                cancellation::check()?;
                 let missing = match fs::symlink_metadata(&path) {
                     Ok(metadata) => !metadata.is_file(),
                     Err(error)
@@ -335,11 +391,11 @@ impl Notebook {
                     }
                 };
                 if missing {
-                    forget_embeddings(&transaction, &path)?;
+                    forget_embeddings(transaction, &path)?;
                     if delete.execute([&path])? == 0 {
                         continue;
                     }
-                    forget_file(&transaction, &path)?;
+                    forget_file(transaction, &path)?;
                     removed.push(path);
                 }
             }
@@ -349,10 +405,9 @@ impl Notebook {
             "A pasta mudou durante a indexação"
         );
         if !removed.is_empty() {
-            touch_metadata(&transaction)?;
+            touch_metadata(transaction)?;
         }
-        record_folder(&transaction, root, true)?;
-        transaction.commit()?;
+        record_folder(transaction, root, true)?;
         Ok(removed)
     }
 
@@ -404,7 +459,7 @@ fn visible(entry: &DirEntry) -> bool {
                 )))
 }
 
-fn forget_embeddings(transaction: &rusqlite::Transaction<'_>, path: &str) -> Result<()> {
+fn forget_embeddings(transaction: &Connection, path: &str) -> Result<()> {
     if has_table(transaction, "chunk_embeddings")? {
         transaction.execute("DELETE FROM chunk_embeddings WHERE chunk_id IN (SELECT rowid FROM chunks WHERE path = ?)", [path])?;
     }

@@ -1,6 +1,6 @@
 use super::ffmpeg::decode_wav;
 use crate::ingest::subtitles::parse_srt;
-use crate::model::{MAX_TEXT, Section, SpeechStats};
+use crate::model::{FileStage, MAX_TEXT, Section, SpeechStats};
 use crate::platform::{
     environment,
     files::{app_data_dir, read_text},
@@ -21,6 +21,7 @@ pub(super) fn transcribe(
     path: &Path,
     duration: u64,
     settings: &IndexSettings,
+    progress: &mut dyn FnMut(FileStage),
 ) -> Result<(Vec<Section>, SpeechStats)> {
     let data = app_data_dir().ok();
     let model = settings.resolved_whisper_model()?;
@@ -41,6 +42,10 @@ pub(super) fn transcribe(
     let prefix = temporary.path().join("transcricao");
     let mut sections = Vec::new();
     for offset in (0..duration).step_by(AUDIO_WINDOW_MS as usize) {
+        progress(FileStage::AudioWindow {
+            window: offset / AUDIO_WINDOW_MS + 1,
+            total: duration.div_ceil(AUDIO_WINDOW_MS),
+        });
         decode_wav(path, &wav, offset, (duration - offset).min(AUDIO_WINDOW_MS))?;
         if wav.metadata()?.len() <= 100 {
             continue;

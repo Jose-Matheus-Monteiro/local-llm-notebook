@@ -4,9 +4,9 @@ use super::query::{metadata_sql, read_result};
 use super::{Notebook, SearchFilter, has_table};
 use crate::hybrid::{self, Runtime};
 use crate::model::SearchResult;
-use crate::platform::{environment, files::app_data_dir, process::run_with_input};
+use crate::platform::{cancellation, environment, files::app_data_dir, process::run_with_input};
 use anyhow::{Context, Result, ensure};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::process::Command;
@@ -154,6 +154,70 @@ impl SemanticQuery {
     }
 }
 
+pub(super) fn build_import_embeddings(transaction: &Connection) -> Result<()> {
+    if !has_table(transaction, "chunks")? {
+        return Ok(());
+    }
+    let encoder = Encoder::local()?;
+    encoder.prepare_index(transaction)?;
+    let mut last = 0;
+    loop {
+        cancellation::check()?;
+        let chunks = encoder.pending(transaction, last)?;
+        let Some((id, _)) = chunks.last() else {
+            return Ok(());
+        };
+        last = *id;
+        let vectors = encoder.encode("passage", chunks.iter().map(|(_, text)| text.as_str()))?;
+        encoder.save_vectors(transaction, chunks, vectors)?;
+    }
+}
+
+impl Encoder {
+    fn prepare_index(&self, connection: &Connection) -> Result<()> {
+        connection.execute(SCHEMA, [])?;
+        connection.execute(
+            "DELETE FROM chunk_embeddings WHERE model <> ? OR
+             NOT EXISTS (SELECT 1 FROM chunks WHERE rowid = chunk_id AND text = content)",
+            [&self.key],
+        )?;
+        Ok(())
+    }
+
+    fn pending(&self, connection: &Connection, last: i64) -> Result<Vec<(i64, String)>> {
+        let mut statement = connection.prepare(
+            "SELECT chunks.rowid, chunks.text FROM chunks
+             LEFT JOIN chunk_embeddings ON chunk_id = chunks.rowid
+             WHERE chunks.rowid > ? AND (chunk_id IS NULL OR content <> chunks.text OR model <> ?)
+             ORDER BY chunks.rowid LIMIT ?",
+        )?;
+        Ok(statement
+            .query_map(params![last, self.key, BATCH], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn save_vectors(
+        &self,
+        connection: &Connection,
+        chunks: Vec<(i64, String)>,
+        vectors: Vec<Vec<f32>>,
+    ) -> Result<usize> {
+        let mut count = 0;
+        let mut insert = connection.prepare(
+            "INSERT OR REPLACE INTO chunk_embeddings
+             SELECT rowid, ?1, text, ?2 FROM chunks WHERE rowid = ?3 AND text = ?4",
+        )?;
+        for ((id, content), vector) in chunks.into_iter().zip(vectors) {
+            cancellation::check()?;
+            let bytes: Vec<_> = vector.into_iter().flat_map(f32::to_le_bytes).collect();
+            count += insert.execute(params![self.key, bytes, id, content])?;
+        }
+        Ok(count)
+    }
+}
+
 impl Notebook {
     pub fn build_embeddings(&self) -> Result<usize> {
         if self.reader()?.is_none() {
@@ -163,33 +227,16 @@ impl Notebook {
         {
             let mut connection = self.writer()?;
             let transaction = begin_index_write(&mut connection)?;
-            transaction.execute(SCHEMA, [])?;
-            transaction.execute(
-                "DELETE FROM chunk_embeddings WHERE model <> ? OR
-                 NOT EXISTS (SELECT 1 FROM chunks WHERE rowid = chunk_id AND text = content)",
-                [&encoder.key],
-            )?;
+            encoder.prepare_index(&transaction)?;
             transaction.commit()?;
         }
-        let mut last = 0_i64;
+        let mut last = 0;
         let mut count = 0;
         loop {
             let Some(connection) = self.reader()? else {
                 break;
             };
-            let chunks = {
-                let mut statement = connection.prepare(
-                    "SELECT chunks.rowid, chunks.text FROM chunks
-                     LEFT JOIN chunk_embeddings ON chunk_id = chunks.rowid
-                     WHERE chunks.rowid > ? AND (chunk_id IS NULL OR content <> chunks.text OR model <> ?)
-                     ORDER BY chunks.rowid LIMIT ?"
-                )?;
-                statement
-                    .query_map(params![last, encoder.key, BATCH], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?
-            };
+            let chunks = encoder.pending(&connection, last)?;
             drop(connection);
             let Some((id, _)) = chunks.last() else {
                 break;
@@ -199,16 +246,7 @@ impl Notebook {
                 encoder.encode("passage", chunks.iter().map(|(_, text)| text.as_str()))?;
             let mut connection = self.writer()?;
             let transaction = begin_index_write(&mut connection)?;
-            {
-                let mut insert = transaction.prepare(
-                    "INSERT OR REPLACE INTO chunk_embeddings
-                     SELECT rowid, ?1, text, ?2 FROM chunks WHERE rowid = ?3 AND text = ?4",
-                )?;
-                for ((id, content), vector) in chunks.into_iter().zip(vectors) {
-                    let bytes: Vec<_> = vector.into_iter().flat_map(f32::to_le_bytes).collect();
-                    count += insert.execute(params![encoder.key, bytes, id, content])?;
-                }
-            }
+            count += encoder.save_vectors(&transaction, chunks, vectors)?;
             transaction.commit()?;
         }
         Ok(count)

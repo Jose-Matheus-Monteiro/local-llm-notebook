@@ -37,6 +37,7 @@ pub(crate) fn parse(value: &str) -> Result<Url> {
 pub(super) fn download(mut url: Url) -> Result<Page> {
     let deadline = Instant::now() + Duration::from_secs(35);
     for redirect in 0..=MAX_REDIRECTS {
+        crate::platform::cancellation::check()?;
         let address = pinned_address(&url)?;
         let time = deadline.saturating_duration_since(Instant::now());
         ensure!(time.as_millis() > 0, "Tempo limite ao baixar o link");

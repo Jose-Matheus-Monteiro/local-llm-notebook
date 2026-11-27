@@ -224,7 +224,8 @@ mod tests {
         std::fs::write(&file, "conteúdo restrito").unwrap();
         private
             .notebook
-            .import(&[ImportSource::Local(file.clone())], false, |_| ());
+            .import(&[ImportSource::Local(file.clone())], false, |_| ())
+            .unwrap();
         let limited = Catalog::discover(notebook)
             .unwrap()
             .restrict(vec!["principal".to_owned()])
@@ -264,7 +265,8 @@ mod tests {
         ] {
             let file = temporary.path().join(name);
             std::fs::write(&file, "Manual de rastreabilidade").unwrap();
-            book.import(&[ImportSource::Local(file)], false, |_| ());
+            book.import(&[ImportSource::Local(file)], false, |_| ())
+                .unwrap();
         }
         let all = catalog.search("rastreabilidade", 5, None).unwrap().results;
         assert_eq!(all.len(), 2);

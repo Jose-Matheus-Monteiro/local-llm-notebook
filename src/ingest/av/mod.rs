@@ -2,7 +2,9 @@ mod ffmpeg;
 mod whisper;
 
 use super::ocr::{normalized, ocr_png};
-use crate::model::{Extraction, ExtractionMethod, Kind, MAX_MEDIA_MS, OcrStats, Section};
+use crate::model::{
+    Extraction, ExtractionMethod, FileStage, Kind, MAX_MEDIA_MS, OcrStats, Section,
+};
 use crate::platform::process::available;
 use crate::settings::{IndexSettings, MAX_VIDEO_FRAMES};
 use anyhow::{Result, ensure};
@@ -10,7 +12,13 @@ pub use ffmpeg::frame;
 use std::path::Path;
 use whisper::transcribe;
 
-pub fn sections(path: &Path, kind: Kind, settings: &IndexSettings) -> Result<Extraction> {
+pub fn sections(
+    path: &Path,
+    kind: Kind,
+    settings: &IndexSettings,
+    progress: &mut dyn FnMut(FileStage),
+) -> Result<Extraction> {
+    progress(FileStage::InspectingMedia);
     let info = ffmpeg::inspect(path)?;
     let duration = info.duration;
     ensure!(duration <= MAX_MEDIA_MS, "A mídia excede 4 horas");
@@ -18,7 +26,7 @@ pub fn sections(path: &Path, kind: Kind, settings: &IndexSettings) -> Result<Ext
     let video = kind == Kind::Video && info.video;
     ensure!(audio || video, "Nenhuma faixa de áudio ou vídeo encontrada");
     let (mut sections, speech) = if audio {
-        let (sections, stats) = transcribe(path, duration, settings)?;
+        let (sections, stats) = transcribe(path, duration, settings, progress)?;
         (sections, Some(stats))
     } else {
         (Vec::new(), None)
@@ -37,6 +45,10 @@ pub fn sections(path: &Path, kind: Kind, settings: &IndexSettings) -> Result<Ext
         video_interval_ms = Some(interval);
         let mut last = String::new();
         for at in (0..duration).step_by(interval as usize) {
+            progress(FileStage::VideoOcr {
+                frame: at / interval + 1,
+                total: duration.div_ceil(interval),
+            });
             let text = ocr_png(&frame(path, None, at, 1600, true)?, "11", &stats.language)?;
             let content = normalized(&text);
             stats.scanned += 1;

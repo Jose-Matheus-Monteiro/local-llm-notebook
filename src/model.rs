@@ -197,12 +197,65 @@ pub enum ImportUpdate {
     Entry(ImportEntry),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileStage {
+    Checking,
+    Reading,
+    Downloading,
+    InspectingMedia,
+    ImageOcr,
+    PdfOcr { page: usize, total: usize },
+    AudioWindow { window: u64, total: u64 },
+    VideoOcr { frame: u64, total: u64 },
+    Writing,
+}
+
+impl FileStage {
+    pub fn label(self, language: Language) -> String {
+        let (label, position) = match self {
+            Self::Checking => (language.text("Verificando arquivo", "Checking file"), None),
+            Self::Reading => (language.text("Extraindo texto", "Extracting text"), None),
+            Self::Downloading => (
+                language.text("Baixando conteúdo", "Downloading content"),
+                None,
+            ),
+            Self::InspectingMedia => (language.text("Analisando mídia", "Inspecting media"), None),
+            Self::ImageOcr => (language.text("OCR da imagem", "Image OCR"), None),
+            Self::PdfOcr { page, total } => (
+                language.text("OCR da página", "Page OCR"),
+                Some((page as u64, total as u64)),
+            ),
+            Self::AudioWindow { window, total } => (
+                language.text("Processando áudio · janela", "Processing audio · window"),
+                Some((window, total)),
+            ),
+            Self::VideoOcr { frame, total } => (
+                language.text("OCR do quadro", "Frame OCR"),
+                Some((frame, total)),
+            ),
+            Self::Writing => (
+                language.text(
+                    "Dividindo e gravando trechos",
+                    "Splitting and saving excerpts",
+                ),
+                None,
+            ),
+        };
+        if let Some((current, total)) = position {
+            format!("{label} {current}/{total}")
+        } else {
+            label.to_owned()
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub enum ImportProgress {
     #[default]
     Discovering,
     Indexing {
         path: ImportSource,
+        stage: FileStage,
         completed: usize,
         total: usize,
     },
@@ -210,6 +263,9 @@ pub enum ImportProgress {
         total: usize,
     },
     Embedding {
+        total: usize,
+    },
+    Saving {
         total: usize,
     },
 }

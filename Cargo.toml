@@ -1,6 +1,6 @@
 [package]
 name = "local-llm-notebook"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Caderno local de documentos com busca SQLite e MCP via stdio"

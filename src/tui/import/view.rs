@@ -15,11 +15,16 @@ pub(in crate::tui) fn draw(
     import: &mut ImportScreen,
     theme: &Theme,
 ) {
-    let [header, progress, totals, body, footer] = Layout::vertical([
+    let gap = u16::from(area.height >= 21);
+    let [header, _, progress, _, totals, _, body, _, footer] = Layout::vertical([
         Constraint::Length(2),
+        Constraint::Length(gap),
         Constraint::Length(3),
+        Constraint::Length(gap),
         Constraint::Length(2),
+        Constraint::Length(gap),
         Constraint::Min(0),
+        Constraint::Length(gap),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -48,48 +53,70 @@ pub(in crate::tui) fn draw(
     let seconds = elapsed.as_secs();
     let (mut progress_label, processed, total, filename) = match &import.progress {
         ImportProgress::Discovering => (
-            theme.tr("Procurando arquivos compatíveis", "Finding supported files"),
+            theme
+                .tr("Procurando arquivos compatíveis", "Finding supported files")
+                .to_owned(),
             0,
             0,
             None,
         ),
         ImportProgress::Indexing {
             path,
+            stage,
             completed,
             total,
-        } => (
-            theme.tr("Indexando arquivos", "Indexing files"),
-            *completed,
-            *total,
-            Some(path),
-        ),
+        } => (stage.label(theme.language), *completed, *total, Some(path)),
         ImportProgress::Cleaning { total } => (
-            theme.tr("Sincronizando pasta", "Syncing folder"),
+            theme.tr("Sincronizando pasta", "Syncing folder").to_owned(),
             *total,
             *total,
             None,
         ),
         ImportProgress::Embedding { total } => (
-            theme.tr("Gerando vetores locais", "Generating local embeddings"),
+            theme
+                .tr("Gerando vetores locais", "Generating local embeddings")
+                .to_owned(),
+            *total,
+            *total,
+            None,
+        ),
+        ImportProgress::Saving { total } => (
+            theme.tr("Salvando importação", "Saving import").to_owned(),
             *total,
             *total,
             None,
         ),
     };
-    let processed = if import.is_running() || import.interrupted {
+    let discarded = import.cancelled || import.interrupted || import.error.is_some();
+    let processed = if import.is_running() || discarded {
         processed
     } else {
         progress_label = if import.report.failed == 0 {
             theme.tr("Indexação concluída", "Indexing complete")
         } else {
             theme.tr("Concluída com falhas", "Completed with errors")
-        };
+        }
+        .to_owned();
         total
     };
     if import.interrupted {
-        progress_label = theme.tr("Indexação interrompida", "Indexing interrupted");
+        progress_label = theme
+            .tr("Indexação interrompida", "Indexing interrupted")
+            .to_owned();
     }
-    let accent = if import.interrupted || import.report.failed != 0 {
+    if import.error.is_some() {
+        progress_label = theme.tr("Falha na importação", "Import failed").to_owned();
+    }
+    if import.is_cancelling() {
+        progress_label = theme
+            .tr("Cancelando indexação…", "Cancelling indexing…")
+            .to_owned();
+    } else if import.cancelled {
+        progress_label = theme
+            .tr("Indexação cancelada", "Indexing cancelled")
+            .to_owned();
+    }
+    let accent = if discarded || import.is_cancelling() || import.report.failed != 0 {
         theme.warning
     } else {
         theme.mint
@@ -126,7 +153,19 @@ pub(in crate::tui) fn draw(
             .use_unicode(true),
         gauge,
     );
-    if let Some(path) = filename.filter(|_| import.is_running()) {
+    if discarded {
+        let message = if let Some(error) = &import.error {
+            one_line(error)
+        } else {
+            theme
+                .tr(
+                    "Alterações descartadas. Importe novamente para aplicá-las.",
+                    "Changes discarded. Import again to apply them.",
+                )
+                .to_owned()
+        };
+        frame.render_widget(Line::styled(format!("  {message}"), muted), current);
+    } else if let Some(path) = filename.filter(|_| import.is_running()) {
         frame.render_widget(
             Line::styled(
                 localized!(
@@ -175,7 +214,16 @@ pub(in crate::tui) fn draw(
         Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(body)
     };
     draw_files(frame, list, details, import, theme);
-    let keys = if area.width >= 72 {
+    let keys = if import.is_running() && matches!(import.progress, ImportProgress::Saving { .. }) {
+        theme.tr("  Esc Ocultar", "  Esc Hide")
+    } else if import.is_running() && area.width >= 72 {
+        theme.tr(
+            "  x / Ctrl+C Cancelar   Esc Ocultar   ↑↓ Arquivos   PgUp/PgDn Detalhes",
+            "  x / Ctrl+C Cancel   Esc Hide   ↑↓ Files   PgUp/PgDn Details",
+        )
+    } else if import.is_running() {
+        theme.tr(" x Cancelar   Esc Ocultar", " x Cancel   Esc Hide")
+    } else if area.width >= 72 {
         theme.tr(
             "  Esc Voltar   ↑↓ Arquivos   PgUp/PgDn Detalhes",
             "  Esc Back   ↑↓ Files   PgUp/PgDn Details",

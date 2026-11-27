@@ -1,3 +1,4 @@
+use super::cancellation;
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek};
@@ -14,6 +15,7 @@ pub fn run_with_input(
     timeout: Duration,
     limit: u64,
 ) -> Result<File> {
+    cancellation::check()?;
     const ENVIRONMENT: &[&str] = &[
         "PATH",
         "LANG",
@@ -133,6 +135,7 @@ impl RunningProcess {
 
     pub fn wait(mut self) -> Result<File> {
         loop {
+            cancellation::check()?;
             if let Some(output) = self.poll()? {
                 return Ok(output);
             }

@@ -5,7 +5,7 @@ pub(crate) mod pdf;
 mod subtitles;
 pub(crate) mod web;
 
-use crate::model::{Extraction, ExtractionMethod, Kind, Section};
+use crate::model::{Extraction, ExtractionMethod, FileStage, Kind, Section};
 use crate::platform::files::{self, read_text};
 use crate::settings::IndexSettings;
 use anyhow::{Context, Result, ensure};
@@ -41,14 +41,22 @@ fn docx_text(file: File) -> Result<(String, usize)> {
     Ok((paragraphs.join("\n"), paragraphs.len()))
 }
 
-pub fn extract(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
+pub fn extract(
+    path: &Path,
+    settings: &IndexSettings,
+    progress: &mut dyn FnMut(FileStage),
+) -> Result<Extraction> {
     let kind = Kind::from_path(path).context("Formato de arquivo não suportado")?;
     files::check_source(path, kind)?;
     match kind {
-        Kind::Pdf => pdf::sections(path, settings),
-        Kind::Image => ocr::image_sections(path, &settings.ocr_languages),
-        Kind::Audio | Kind::Video => av::sections(path, kind, settings),
+        Kind::Pdf => pdf::sections(path, settings, progress),
+        Kind::Image => {
+            progress(FileStage::ImageOcr);
+            ocr::image_sections(path, &settings.ocr_languages)
+        }
+        Kind::Audio | Kind::Video => av::sections(path, kind, settings, progress),
         Kind::Docx => {
+            progress(FileStage::Reading);
             let (text, paragraphs) = docx_text(File::open(path)?)?;
             Ok(Extraction {
                 sections: vec![Section::text(text, None)],
@@ -57,6 +65,7 @@ pub fn extract(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
             })
         }
         Kind::Text => {
+            progress(FileStage::Reading);
             let text = read_text(File::open(path)?)?;
             ensure!(!text.contains('\0'), "O arquivo contém dados binários");
             let text = text.strip_prefix('\u{feff}').unwrap_or(&text);

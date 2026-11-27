@@ -4,6 +4,13 @@ Mudanças do local-llm-notebook que afetam quem usa, instala ou mantém o projet
 
 ## Não lançado
 
+## 0.9.0 — 2026-11-27
+
+### Alterado
+
+- A importação mostra a etapa e o nome do arquivo em andamento no painel e no terminal interativo, com contadores de páginas, janelas de áudio e quadros de vídeo quando disponíveis.
+- O painel de importação separa visualmente o progresso, o resumo e a lista de arquivos. Pressione **x** ou **Ctrl+C** para cancelar toda a operação. As alterações no índice, no cadastro de pastas e nos vetores são descartadas.
+
 ## 0.8.0 — 2026-11-27
 
 ### Adicionado

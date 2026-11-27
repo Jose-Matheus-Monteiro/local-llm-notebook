@@ -2,7 +2,7 @@ use super::catalog::begin_index_write;
 use super::{Notebook, has_table};
 use crate::settings::IndexSettings;
 use anyhow::{Context, Result, ensure};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -121,34 +121,31 @@ impl Notebook {
         transaction.commit()?;
         Ok(())
     }
+}
 
-    pub(super) fn unchanged(
-        &self,
-        path: &Path,
-        current: &FileStamp,
-        settings: &str,
-    ) -> Result<bool> {
-        let Some(connection) = self.reader()? else {
-            return Ok(false);
-        };
-        if !has_table(&connection, "indexed_files")? {
-            return Ok(false);
-        }
-        let source = path.to_str().context("Caminho inválido")?;
-        let saved: Option<String> = connection
-            .query_row(
-                "SELECT stamp FROM indexed_files WHERE path = ?1 AND stamp IS NOT NULL
-             AND EXISTS (SELECT 1 FROM chunks WHERE path = ?1)",
-                [source],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(saved) = saved else {
-            return Ok(false);
-        };
-        let (previous, config): (FileStamp, String) = serde_json::from_str(&saved)?;
-        Ok(&previous == current && config == settings)
+pub(super) fn unchanged(
+    connection: &Connection,
+    path: &Path,
+    current: &FileStamp,
+    settings: &str,
+) -> Result<bool> {
+    if !has_table(connection, "chunks")? || !has_table(connection, "indexed_files")? {
+        return Ok(false);
     }
+    let source = path.to_str().context("Caminho inválido")?;
+    let saved: Option<String> = connection
+        .query_row(
+            "SELECT stamp FROM indexed_files WHERE path = ?1 AND stamp IS NOT NULL
+             AND EXISTS (SELECT 1 FROM chunks WHERE path = ?1)",
+            [source],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    let (previous, config): (FileStamp, String) = serde_json::from_str(&saved)?;
+    Ok(&previous == current && config == settings)
 }
 
 pub(super) fn index_settings_key(settings: &IndexSettings) -> Result<String> {
@@ -160,7 +157,7 @@ pub(super) fn index_settings_key(settings: &IndexSettings) -> Result<String> {
 }
 
 pub(super) fn save_file(
-    transaction: &Transaction<'_>,
+    transaction: &Connection,
     path: &str,
     stamp: Option<&FileStamp>,
     settings: &str,
@@ -180,7 +177,7 @@ pub(super) fn save_file(
     Ok(())
 }
 
-pub(super) fn forget_file(transaction: &Transaction<'_>, path: &str) -> Result<()> {
+pub(super) fn forget_file(transaction: &Connection, path: &str) -> Result<()> {
     if has_table(transaction, "indexed_files")? {
         transaction.execute("DELETE FROM indexed_files WHERE path = ?", [path])?;
     }
@@ -200,11 +197,7 @@ pub(super) fn restore_file(
     Ok(())
 }
 
-pub(super) fn record_folder(
-    transaction: &Transaction<'_>,
-    path: &Path,
-    synced: bool,
-) -> Result<()> {
+pub(super) fn record_folder(transaction: &Connection, path: &Path, synced: bool) -> Result<()> {
     transaction.execute(FOLDERS, [])?;
     transaction.execute(
         "INSERT INTO folder_sources(path, last_sync_ms) VALUES (?, ?)

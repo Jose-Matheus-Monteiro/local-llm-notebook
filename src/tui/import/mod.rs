@@ -5,6 +5,7 @@ pub(super) use view::draw;
 
 use crate::model::ImportSource;
 use crate::model::{ImportProgress, ImportReport};
+use crate::platform::cancellation::Cancelled;
 use crate::store::Notebook;
 use crate::terminal::indexing::ImportJob;
 use crossterm::event::KeyCode;
@@ -18,6 +19,8 @@ pub(super) struct ImportScreen {
     started: Instant,
     ended_after: Option<Duration>,
     interrupted: bool,
+    cancelled: bool,
+    error: Option<String>,
     progress: ImportProgress,
     report: ImportReport,
     selected: usize,
@@ -43,6 +46,8 @@ impl ImportScreen {
             started: Instant::now(),
             ended_after: None,
             interrupted: false,
+            cancelled: false,
+            error: None,
             progress: ImportProgress::default(),
             report: ImportReport::default(),
             selected: 0,
@@ -55,6 +60,17 @@ impl ImportScreen {
         self.job.is_some()
     }
 
+    pub(super) fn cancel(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel();
+            self.visible = true;
+        }
+    }
+
+    fn is_cancelling(&self) -> bool {
+        self.job.as_ref().is_some_and(ImportJob::cancelling)
+    }
+
     pub(super) fn poll(&mut self) -> bool {
         let Some(job) = &self.job else {
             return false;
@@ -65,10 +81,21 @@ impl ImportScreen {
         for entry in updates.entries {
             self.report.add(entry);
         }
-        if completion == Err(TryRecvError::Empty) {
+        if matches!(completion, Err(TryRecvError::Empty)) {
             return false;
         }
         self.interrupted = completion.is_err();
+        if let Ok(Err(error)) = completion {
+            self.cancelled = error.is::<Cancelled>();
+            if !self.cancelled {
+                self.error = Some(format!("{error:#}"));
+            }
+        }
+        if self.cancelled || self.interrupted || self.error.is_some() {
+            self.report = ImportReport::default();
+            self.selected = 0;
+            self.detail_scroll = 0;
+        }
         self.ended_after = Some(self.started.elapsed());
         self.job = None;
         true

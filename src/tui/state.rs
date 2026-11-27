@@ -861,6 +861,12 @@ impl App {
 
     pub(super) fn key(&mut self, key: KeyEvent) -> bool {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            if let Some(import) = &mut self.import
+                && import.is_running()
+            {
+                import.cancel();
+                return false;
+            }
             return true;
         }
         if self.scope_screen.is_some() {
@@ -917,6 +923,8 @@ impl App {
                 } else {
                     self.import = None;
                 }
+            } else if key.code == KeyCode::Char('x') && import.is_running() {
+                import.cancel();
             } else {
                 import.navigate(key.code);
             }

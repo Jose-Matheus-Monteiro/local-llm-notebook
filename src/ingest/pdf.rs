@@ -1,5 +1,5 @@
 use super::ocr::{normalized, ocr_png};
-use crate::model::{Extraction, ExtractionMethod, MAX_TEXT, OcrStats, Section};
+use crate::model::{Extraction, ExtractionMethod, FileStage, MAX_TEXT, OcrStats, Section};
 use crate::platform::{
     files::read_text,
     process::{available, run, run_with_input},
@@ -54,7 +54,12 @@ fn render_page(
     Ok(image)
 }
 
-pub fn sections(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
+pub fn sections(
+    path: &Path,
+    settings: &IndexSettings,
+    progress: &mut dyn FnMut(FileStage),
+) -> Result<Extraction> {
+    progress(FileStage::Reading);
     let raw = read_text(run(
         Command::new("pdftotext")
             .args(["-enc", "UTF-8"])
@@ -94,6 +99,7 @@ pub fn sections(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
         with_text: 0,
     });
     for (index, native) in pages.into_iter().enumerate() {
+        crate::platform::cancellation::check()?;
         let page = index + 1;
         native_pages += usize::from(!native.trim().is_empty());
         bytes += native.len() as u64;
@@ -101,6 +107,10 @@ pub fn sections(path: &Path, settings: &IndexSettings) -> Result<Extraction> {
         if let Some(stats) = &mut ocr
             && (mode == PdfOcr::All || native.trim().is_empty() || image_pages.contains(&page))
         {
+            progress(FileStage::PdfOcr {
+                page,
+                total: page_count,
+            });
             let recognized = ocr_png(
                 &render_page(path, None, page, 2200, 16 * 1024 * 1024)?,
                 "11",

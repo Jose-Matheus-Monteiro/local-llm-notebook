@@ -1,4 +1,6 @@
 use crate::model::{ImportEntry, ImportProgress, ImportReport, ImportSource, ImportUpdate};
+use crate::platform::appearance::Language;
+use crate::platform::cancellation::Cancellation;
 use crate::store::Notebook;
 use anyhow::{Context, Result};
 use crossterm::cursor::MoveToColumn;
@@ -18,8 +20,9 @@ pub(crate) struct ImportUpdates {
 }
 
 pub(crate) struct ImportJob {
-    pub(crate) finished: Receiver<()>,
+    pub(crate) finished: Receiver<Result<()>>,
     updates: Arc<Mutex<ImportUpdates>>,
+    cancellation: Cancellation,
 }
 
 impl ImportJob {
@@ -27,17 +30,32 @@ impl ImportJob {
         let updates = Arc::new(Mutex::new(ImportUpdates::default()));
         let worker_updates = Arc::clone(&updates);
         let (sender, finished) = mpsc::channel();
+        let cancellation = Cancellation::default();
+        let worker_cancellation = cancellation.clone();
         std::thread::spawn(move || {
-            notebook.import(&paths, force, |update| {
+            worker_cancellation.activate();
+            let outcome = notebook.import(&paths, force, |update| {
                 let mut updates = worker_updates.lock().unwrap();
                 match update {
                     ImportUpdate::Progress(progress) => updates.progress = progress,
                     ImportUpdate::Entry(entry) => updates.entries.push(entry),
                 }
             });
-            let _ = sender.send(());
+            let _ = sender.send(outcome);
         });
-        Self { finished, updates }
+        Self {
+            finished,
+            updates,
+            cancellation,
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancellation.request();
+    }
+
+    pub(crate) fn cancelling(&self) -> bool {
+        self.cancellation.requested()
     }
 
     pub(crate) fn take_updates(&self) -> ImportUpdates {
@@ -64,7 +82,7 @@ pub(crate) fn run_cli(
             if let ImportUpdate::Entry(entry) = update {
                 report.add(entry);
             }
-        });
+        })?;
         return Ok(report);
     }
 
@@ -93,7 +111,7 @@ pub(crate) fn run_cli(
     if previous.is_some() {
         execute!(output, MoveToColumn(0), Clear(ClearType::CurrentLine))?;
     }
-    completion.context("A indexação foi interrompida")?;
+    completion.context("A indexação foi interrompida")??;
     for entry in job.take_updates().entries {
         report.add(entry);
     }
@@ -104,17 +122,27 @@ fn progress_line(progress: &ImportProgress) -> String {
     match *progress {
         ImportProgress::Discovering => "Procurando arquivos...".to_owned(),
         ImportProgress::Indexing {
-            completed, total, ..
+            ref path,
+            stage,
+            completed,
+            total,
         } => {
             let filled = (completed as u128 * 12 / total as u128) as usize;
             let bar = format!("{}{}", "#".repeat(filled), "-".repeat(12 - filled));
-            format!("[{bar}] {completed}/{total} arquivos")
+            format!(
+                "[{bar}] {completed}/{total} arquivos · {} · {}",
+                stage.label(Language::Pt),
+                super::file_label(&path.label()),
+            )
         }
         ImportProgress::Cleaning { total } => {
             format!("{total}/{total} arquivos · atualizando índice")
         }
         ImportProgress::Embedding { total } => {
             format!("{total}/{total} arquivos · preparando busca híbrida")
+        }
+        ImportProgress::Saving { total } => {
+            format!("{total}/{total} arquivos · salvando importação")
         }
     }
 }

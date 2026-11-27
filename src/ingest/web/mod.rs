@@ -4,7 +4,7 @@ mod http;
 pub(crate) use http::parse;
 
 use super::pdf;
-use crate::model::{Extraction, ExtractionMethod, IndexedWeb, Section};
+use crate::model::{Extraction, ExtractionMethod, FileStage, IndexedWeb, Section};
 use crate::settings::IndexSettings;
 use anyhow::{Result, ensure};
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
@@ -17,7 +17,12 @@ pub struct WebDocument {
     pub origin: IndexedWeb,
 }
 
-pub fn extract(source: &str, settings: &IndexSettings) -> Result<WebDocument> {
+pub fn extract(
+    source: &str,
+    settings: &IndexSettings,
+    progress: &mut dyn FnMut(FileStage),
+) -> Result<WebDocument> {
+    progress(FileStage::Downloading);
     let page = http::download(parse(source)?)?;
     let media_type = page
         .content_type
@@ -34,11 +39,12 @@ pub fn extract(source: &str, settings: &IndexSettings) -> Result<WebDocument> {
         temporary.write_all(&page.bytes)?;
         temporary.flush()?;
         (
-            pdf::sections(temporary.path(), settings)?,
+            pdf::sections(temporary.path(), settings, progress)?,
             None,
             "application/pdf",
         )
     } else {
+        progress(FileStage::Reading);
         let is_html = matches!(media_type.as_str(), "text/html" | "application/xhtml+xml");
         ensure!(
             is_html || media_type == "text/plain",
